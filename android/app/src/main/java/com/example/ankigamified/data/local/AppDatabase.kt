@@ -19,6 +19,7 @@ class DatabaseConverters {
 @TypeConverters(DatabaseConverters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun deckDao(): DeckDao
+    abstract fun deckMemberDao(): DeckMemberDao
     abstract fun cardDao(): CardDao
     abstract fun userCardStateDao(): UserCardStateDao
     abstract fun reviewLogDao(): ReviewLogDao

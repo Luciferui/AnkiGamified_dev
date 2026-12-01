@@ -1,0 +1,493 @@
+package com.example.ankigamified.ui.screens
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaPlayer
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.text.style.UnderlineSpan
+import android.graphics.Typeface
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Divider
+import androidx.compose.material3.ElevatedButton
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.text.HtmlCompat
+import androidx.core.content.ContextCompat
+import androidx.compose.foundation.Image
+import androidx.compose.ui.window.Dialog
+import com.example.ankigamified.data.DeckSummary
+import com.example.ankigamified.domain.fsrs.ReviewRating
+import com.example.ankigamified.ui.viewmodel.AppRoute
+import com.example.ankigamified.ui.viewmodel.CardEditorUiEvent
+import com.example.ankigamified.ui.viewmodel.CardEditorUiState
+import com.example.ankigamified.ui.viewmodel.DeckDialog
+import com.example.ankigamified.ui.viewmodel.DecksUiEvent
+import com.example.ankigamified.ui.viewmodel.DecksUiState
+import com.example.ankigamified.ui.viewmodel.ReviewCardUi
+import com.example.ankigamified.ui.viewmodel.ReviewUiEvent
+import com.example.ankigamified.ui.viewmodel.ReviewUiState
+import kotlinx.coroutines.delay
+import java.io.File
+
+@Composable
+fun AuthScreen(state: DecksUiState, onEvent: (DecksUiEvent) -> Unit) {
+    val uriHandler = LocalUriHandler.current
+    LaunchedEffect(state.notice) {
+        val authUrl = state.notice?.takeIf { it.startsWith("http") }
+        if (authUrl != null) {
+            runCatching { uriHandler.openUri(authUrl) }
+            onEvent(DecksUiEvent.ClearMessage)
+        }
+    }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(24.dp), contentAlignment = Alignment.Center) {
+        Card(shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("Anki Gamifié", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text("Vos révisions restent disponibles hors ligne.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(state.email, { onEvent(DecksUiEvent.EmailChanged(it)) }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                OutlinedTextField(state.password, { onEvent(DecksUiEvent.PasswordChanged(it)) }, label = { Text("Mot de passe") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), visualTransformation = PasswordVisualTransformation())
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Button(onClick = { onEvent(DecksUiEvent.SignIn) }, enabled = !state.loading, modifier = Modifier.fillMaxWidth()) { Text(if (state.loading) "Connexion…" else "Se connecter") }
+                OutlinedButton(onClick = { onEvent(DecksUiEvent.SignUp) }, enabled = !state.loading, modifier = Modifier.fillMaxWidth()) { Text("Créer un compte email") }
+                FilledTonalButton(onClick = { onEvent(DecksUiEvent.GoogleSignIn) }, enabled = !state.loading, modifier = Modifier.fillMaxWidth()) { Text("Continuer avec Google") }
+            }
+        }
+    }
+}
+
+@Composable
+fun DecksScreen(
+    state: DecksUiState,
+    onEvent: (DecksUiEvent) -> Unit,
+    onStart: (String) -> Unit,
+    onAddCard: (String) -> Unit,
+) {
+    val deckId = state.selectedDeckId
+    Scaffold { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp)) {
+            Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    Text(if (deckId == null) "Mes paquets" else state.decks.firstOrNull { it.deck.id == deckId }?.deck?.title ?: "Paquet", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text(state.session?.email ?: "Session connectée", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = { if (deckId != null) onEvent(DecksUiEvent.BackToDecks) else onEvent(DecksUiEvent.SignOut) }) { Text(if (deckId != null) "Retour" else "Déconnexion") }
+            }
+            if (deckId == null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(onClick = { onEvent(DecksUiEvent.ShowDialog(DeckDialog.CREATE)) }, modifier = Modifier.weight(1f)) { Text("+ Créer un paquet") }
+                    OutlinedButton(onClick = { onEvent(DecksUiEvent.ShowDialog(DeckDialog.JOIN)) }, modifier = Modifier.weight(1f)) { Text("Rejoindre") }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val status = when { !state.online -> "Hors ligne"; state.syncingDeckId != null -> "Synchronisation…"; else -> "En ligne" }
+                    Badge(containerColor = if (state.online) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.errorContainer) { Text(status) }
+                    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+                if (state.loading && state.decks.isEmpty()) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                else if (state.decks.isEmpty()) Text("Aucun paquet pour le moment. Créez-en un ou rejoignez un groupe.", Modifier.padding(vertical = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 14.dp)) {
+                    items(state.decks, key = { it.deck.id }) { summary -> DeckTile(summary, state, onEvent) { onEvent(DecksUiEvent.OpenDeck(summary.deck.id)) } }
+                }
+                state.notice?.let { Text(it, modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.primary) }
+            } else {
+                val summary = state.decks.firstOrNull { it.deck.id == deckId }
+                if (summary != null) {
+                    DeckDetail(summary, state, onEvent, { onStart(deckId) }, { onAddCard(deckId) })
+                } else Text("Chargement du paquet…")
+            }
+        }
+    }
+    if (state.dialog != null) DeckEntryDialog(state.dialog, onDismiss = { onEvent(DecksUiEvent.ShowDialog(null)) }, onCreate = { title, description -> onEvent(DecksUiEvent.CreateDeck(title, description)) }, onJoin = { code -> onEvent(DecksUiEvent.JoinDeck(code)) }, error = state.error)
+}
+
+@Composable
+private fun DeckTile(summary: DeckSummary, state: DecksUiState, onEvent: (DecksUiEvent) -> Unit, open: () -> Unit) {
+    val tier = masteryTier(summary.masteryProgress)
+    Card(onClick = open, shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text(summary.deck.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(summary.deck.description.ifBlank { "Paquet collaboratif" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                }
+                Text(tier, color = tierColor(summary.masteryProgress), fontWeight = FontWeight.Bold)
+            }
+            LinearProgressIndicator(progress = { summary.masteryProgress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                AssistChip(onClick = open, label = { Text("${summary.dueCount} dues aujourd'hui") })
+                Text("🔥 ${summary.streak}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.tertiary)
+                TextButton(onClick = { onEvent(DecksUiEvent.SyncDeck(summary.deck.id)) }, enabled = state.syncingDeckId != summary.deck.id) {
+                    Text(if (state.syncingDeckId == summary.deck.id) "Sync…" else if (summary.pendingCount > 0) "Sync · ${summary.pendingCount}" else "Sync")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeckDetail(summary: DeckSummary, state: DecksUiState, onEvent: (DecksUiEvent) -> Unit, start: () -> Unit, add: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Maîtrise ${masteryTier(summary.masteryProgress)}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                LinearProgressIndicator(progress = { summary.masteryProgress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(10.dp).clip(CircleShape))
+                Text("${summary.masteredCount} maîtrisées sur ${summary.totalCards} cartes · 🔥 ${summary.streak} jours de série")
+                Text("${summary.pendingCount} changements en attente", color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
+        Button(onClick = start, modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("Réviser · ${summary.dueCount} cartes") }
+        OutlinedButton(onClick = add, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("+ Ajouter une carte") }
+        OutlinedButton(onClick = { onEvent(DecksUiEvent.SyncDeck(summary.deck.id)) }, enabled = state.syncingDeckId != summary.deck.id, modifier = Modifier.fillMaxWidth()) { Text(if (state.syncingDeckId == summary.deck.id) "Synchronisation…" else "Synchroniser maintenant") }
+        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        state.notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+    }
+}
+
+@Composable
+private fun DeckEntryDialog(dialog: DeckDialog, onDismiss: () -> Unit, onCreate: (String, String) -> Unit, onJoin: (String) -> Unit, error: String?) {
+    var title by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (dialog == DeckDialog.CREATE) "Nouveau paquet" else "Rejoindre un paquet") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (dialog == DeckDialog.CREATE) {
+                    OutlinedTextField(title, { title = it }, label = { Text("Nom du paquet") }, singleLine = true)
+                    OutlinedTextField(description, { description = it }, label = { Text("Description") }, minLines = 2)
+                } else OutlinedTextField(code, { code = it }, label = { Text("Code d'invitation") }, singleLine = true)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = { Button(onClick = { if (dialog == DeckDialog.CREATE) onCreate(title, description) else onJoin(code) }, enabled = if (dialog == DeckDialog.CREATE) title.isNotBlank() else code.isNotBlank()) { Text(if (dialog == DeckDialog.CREATE) "Créer" else "Rejoindre") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
+    )
+}
+
+@Composable
+fun ReviewScreen(state: ReviewUiState, onEvent: (ReviewUiEvent) -> Unit, onBack: () -> Unit = {}) {
+    val haptics = LocalHapticFeedback.current
+    val card = state.current
+    var reportReason by remember { mutableStateOf("") }
+    LaunchedEffect(state.floatingXp) {
+        if (state.floatingXp != null) { delay(950); onEvent(ReviewUiEvent.ClearFloatingXp) }
+    }
+    Scaffold { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = onBack) { Text("‹") }
+                        Text("SESSION", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Text("${state.totalCards - state.cards.size} / ${state.totalCards} cartes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ComboBadge(state.combo)
+                    Text("⚡ ${state.xp} XP", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(progress = { state.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape))
+            Spacer(Modifier.height(18.dp))
+            when {
+                state.loading && card == null -> CircularProgressIndicator(Modifier.padding(40.dp))
+                state.finished -> Column(Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Text("🎉", fontSize = 52.sp)
+                    Text("Session terminée", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("${state.xp} XP gagnés · Combo final x${comboMultiplier(state.combo)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                card != null -> {
+                    CardFace(card, state.showingAnswer, Modifier.fillMaxWidth().weight(1f))
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("${card.memory.state.name.lowercase().replaceFirstChar(Char::uppercase)} · D_global ${"%.1f".format(card.globalDifficulty)}/10", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = { onEvent(ReviewUiEvent.OpenFlag) }) { Text("Signaler / corriger") }
+                    }
+                    if (!state.showingAnswer) {
+                        Button(onClick = { onEvent(ReviewUiEvent.Flip) }, modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("Afficher la réponse") }
+                    } else {
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RatingButton("À revoir", state.intervalLabels[ReviewRating.AGAIN].orEmpty(), MaterialTheme.colorScheme.errorContainer, Modifier.weight(1f)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.AGAIN)) }
+                            RatingButton("Difficile", state.intervalLabels[ReviewRating.HARD].orEmpty(), MaterialTheme.colorScheme.tertiaryContainer, Modifier.weight(1f)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.HARD)) }
+                            RatingButton("Bien", state.intervalLabels[ReviewRating.GOOD].orEmpty(), MaterialTheme.colorScheme.primaryContainer, Modifier.weight(1f)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.GOOD)) }
+                            RatingButton("Facile", state.intervalLabels[ReviewRating.EASY].orEmpty(), MaterialTheme.colorScheme.secondaryContainer, Modifier.weight(1f)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.EASY)) }
+                        }
+                    }
+                    state.floatingXp?.let { FloatingXp(it) }
+                }
+            }
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp)) }
+            if (state.reportSent) Text("Merci, le signalement a été envoyé.", color = MaterialTheme.colorScheme.primary)
+        }
+    }
+    if (state.showFlagDialog) FlagDialog(reportReason, { reportReason = it }, { onEvent(ReviewUiEvent.CloseFlag) }, { onEvent(ReviewUiEvent.SubmitFlag(reportReason)) }, state.reporting)
+}
+
+@Composable
+private fun CardFace(card: ReviewCardUi, showingAnswer: Boolean, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val rotation by animateFloatAsState(if (showingAnswer) 180f else 0f, tween(430, easing = FastOutSlowInEasing), label = "cardFlip")
+    val back = rotation > 90f
+    val html = if (back) revealCloze(card.backHtml) else hideCloze(card.frontHtml)
+    Card(
+        modifier = modifier.padding(bottom = 4.dp).graphicsLayer { rotationY = rotation; cameraDistance = 16 * density },
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(containerColor = if (back) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+    ) {
+        Column(Modifier.fillMaxSize().padding(22.dp).graphicsLayer { if (back) rotationY = 180f }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Text(if (back) "RÉPONSE" else "CARTE", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(14.dp))
+            RichCardText(html, Modifier.fillMaxWidth())
+            Spacer(Modifier.height(16.dp))
+            if (card.media.isNotEmpty()) MediaRow(card.media)
+        }
+    }
+}
+
+@Composable
+private fun RichCardText(html: String, modifier: Modifier = Modifier) {
+    val spanned = remember(html) { HtmlCompat.fromHtml(html, HtmlCompat.FROM_HTML_MODE_COMPACT) }
+    val annotated = remember(spanned) { spanned.toAnnotated() }
+    Text(annotated, modifier = modifier, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+}
+
+private fun Spanned.toAnnotated(): AnnotatedString = buildAnnotatedString {
+    append(toString())
+    getSpans(0, length, Any::class.java).forEach { span ->
+        val start = getSpanStart(span).coerceIn(0, length)
+        val end = getSpanEnd(span).coerceIn(start, length)
+        if (start == end) return@forEach
+        val style = when (span) {
+            is StyleSpan -> SpanStyle(fontWeight = if (span.style and Typeface.BOLD != 0) FontWeight.Bold else FontWeight.Normal, fontStyle = if (span.style and Typeface.ITALIC != 0) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal)
+            is UnderlineSpan -> SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+            is ForegroundColorSpan -> SpanStyle(color = Color(span.foregroundColor))
+            else -> null
+        }
+        if (style != null) addStyle(style, start, end)
+    }
+}
+
+@Composable
+private fun MediaRow(media: List<String>) {
+    val context = LocalContext.current
+    var zoomed by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        media.forEach { name ->
+            val file = remember(name) { File(context.filesDir, "card-media/$name").takeIf(File::exists) ?: File(context.cacheDir, "card-media/$name") }
+            val bitmap = remember(file.absolutePath) { if (file.exists() && file.extension.lowercase() in setOf("png", "jpg", "jpeg", "webp", "gif")) BitmapFactory.decodeFile(file.path) else null }
+            if (bitmap != null) {
+                Image(bitmap.asImageBitmap(), contentDescription = "Image de la carte", modifier = Modifier.size(100.dp).clip(RoundedCornerShape(12.dp)).clickable { zoomed = bitmap })
+            } else if (name.substringAfterLast('.', "").lowercase() in setOf("mp3", "wav", "ogg", "m4a", "aac")) {
+                AssistChip(onClick = {
+                    if (file.exists()) runCatching {
+                        MediaPlayer().apply { setDataSource(file.path); setOnPreparedListener { it.start() }; prepareAsync() }
+                    }
+                }, label = { Text("▶ Écouter") })
+            }
+        }
+    }
+    zoomed?.let { image -> Dialog(onDismissRequest = { zoomed = null }) { Image(image.asImageBitmap(), contentDescription = "Image agrandie", modifier = Modifier.fillMaxWidth().clickable { zoomed = null }) } }
+}
+
+@Composable
+private fun ComboBadge(combo: Int) {
+    val transition = rememberInfiniteTransition(label = "comboPulse")
+    val pulse by transition.animateFloat(1f, 1.08f, infiniteRepeatable(tween(600), repeatMode = androidx.compose.animation.core.RepeatMode.Reverse), label = "pulse")
+    val multiplier = comboMultiplier(combo)
+    val tint = when { multiplier >= 3 -> Color(0xFFFFB74D); multiplier >= 2 -> Color(0xFFCE93D8); multiplier >= 1.5 -> Color(0xFF80CBC4); else -> MaterialTheme.colorScheme.tertiaryContainer }
+    Surface(shape = CircleShape, color = tint.copy(alpha = 0.35f), modifier = Modifier.graphicsLayer { if (combo > 0) scaleX = pulse; if (combo > 0) scaleY = pulse }) {
+        Text("🔥 x${"%.1f".format(multiplier)}", Modifier.padding(horizontal = 11.dp, vertical = 7.dp), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+private fun comboMultiplier(combo: Int) = (1.0 + combo * 0.1).coerceAtMost(3.0)
+
+@Composable
+private fun RatingButton(label: String, interval: String, color: Color, modifier: Modifier, onClick: () -> Unit) {
+    FilledTonalButton(onClick, modifier.height(62.dp), shape = RoundedCornerShape(16.dp), colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(containerColor = color), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 5.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(interval, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun FloatingXp(xp: Int) {
+    val offset by animateFloatAsState(0f, tween(850), label = "xpFloat")
+    Text("+$xp XP", Modifier.graphicsLayer { translationY = offset - 30f }.background(MaterialTheme.colorScheme.tertiaryContainer, CircleShape).padding(horizontal = 16.dp, vertical = 9.dp), color = MaterialTheme.colorScheme.onTertiaryContainer, fontWeight = FontWeight.Bold)
+}
+
+@Composable
+fun FlagDialog(reason: String, onReason: (String) -> Unit, onDismiss: () -> Unit, onSubmit: () -> Unit, loading: Boolean = false) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Signaler ou proposer une correction") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Indiquez une erreur, un doublon ou la correction à apporter. Le signalement sera transmis au groupe.", style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(reason, onReason, modifier = Modifier.fillMaxWidth(), label = { Text("Votre remarque") }, minLines = 3)
+            }
+        },
+        confirmButton = { Button(onSubmit, enabled = reason.isNotBlank() && !loading) { Text(if (loading) "Envoi…" else "Envoyer") } },
+        dismissButton = { TextButton(onDismiss) { Text("Annuler") } },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CardEditorScreen(state: CardEditorUiState, onEvent: (CardEditorUiEvent) -> Unit, onSaved: () -> Unit) {
+    val context = LocalContext.current
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { onEvent(CardEditorUiEvent.MediaAdded(it)) } }
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { onEvent(CardEditorUiEvent.MediaAdded(it)) } }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
+        if (bitmap != null) {
+            val file = File(context.cacheDir, "camera-${System.currentTimeMillis()}.jpg")
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            onEvent(CardEditorUiEvent.MediaAdded(UriCompat.fromFile(file)))
+        }
+    }
+    LaunchedEffect(state.saved) { if (state.saved) onSaved() }
+    Scaffold(bottomBar = {
+        Surface(tonalElevation = 3.dp) {
+            Button(
+                onClick = { onEvent(CardEditorUiEvent.Save) },
+                enabled = !state.saving,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).height(52.dp),
+            ) {
+                if (state.saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else Text("Enregistrer la carte")
+            }
+        }
+    }) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            item {
+                Text("Ajouter une carte", Modifier.padding(top = 18.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Elle est enregistrée immédiatement sur cet appareil, puis synchronisée avec le groupe.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf("basic" to "Basic", "cloze" to "Cloze").forEach { (value, label) ->
+                        if (state.type == value) Button(onClick = { onEvent(CardEditorUiEvent.TypeChanged(value)) }) { Text(label) }
+                        else OutlinedButton(onClick = { onEvent(CardEditorUiEvent.TypeChanged(value)) }) { Text(label) }
+                    }
+                }
+            }
+            item { OutlinedTextField(state.front, { onEvent(CardEditorUiEvent.FrontChanged(it)) }, modifier = Modifier.fillMaxWidth(), label = { Text(if (state.type == "cloze") "Texte avec {{c1::réponse}}" else "Recto") }, minLines = 4) }
+            item { OutlinedTextField(state.back, { onEvent(CardEditorUiEvent.BackChanged(it)) }, modifier = Modifier.fillMaxWidth(), label = { Text("Verso / explication") }, minLines = 4) }
+            item { OutlinedTextField(state.tags, { onEvent(CardEditorUiEvent.TagsChanged(it)) }, modifier = Modifier.fillMaxWidth(), label = { Text("Tags (séparés par des virgules)") }, singleLine = true) }
+            item {
+                Text("Médias", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Galerie") }
+                    OutlinedButton(onClick = { camera.launch(null) }) { Text("Caméra") }
+                    OutlinedButton(onClick = { audioPicker.launch("audio/*") }) { Text("Ajouter un son") }
+                }
+                state.media.forEach { uri -> Text("• ${uri.lastPathSegment?.takeLast(28) ?: "média sélectionné"}", Modifier.clickable { onEvent(CardEditorUiEvent.MediaRemoved(uri)) }, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            item { state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) } }
+        }
+    }
+}
+
+private object UriCompat { fun fromFile(file: File) = android.net.Uri.fromFile(file) }
+
+private fun masteryTier(progress: Float): String = when {
+    progress >= .95f -> "Diamant"
+    progress >= .80f -> "Platine"
+    progress >= .60f -> "Or"
+    progress >= .35f -> "Argent"
+    progress >= .10f -> "Bronze"
+    else -> "Débutant"
+}
+
+private fun tierColor(progress: Float) = when {
+    progress >= .95f -> Color(0xFF42A5F5)
+    progress >= .80f -> Color(0xFF90A4AE)
+    progress >= .60f -> Color(0xFFFFB300)
+    progress >= .35f -> Color(0xFF90A4AE)
+    progress >= .10f -> Color(0xFFBF7A35)
+    else -> Color.Gray
+}
+
+private val clozeRegex = Regex("\\{\\{c\\d+::(.*?)(?:::(.*?))?}}", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+private fun hideCloze(value: String) = clozeRegex.replace(value) { "[…]" }
+private fun revealCloze(value: String) = clozeRegex.replace(value) { it.groupValues[1] }

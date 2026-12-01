@@ -14,6 +14,7 @@ import io.ktor.client.request.head
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.request.parameter
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
@@ -119,11 +120,164 @@ data class LeaderboardEntry(
     @SerialName("total_deck_xp") val totalDeckXp: Long,
 )
 
+@Serializable
+data class AuthUserDto(val id: String, val email: String? = null)
+
+@Serializable
+data class AuthSessionDto(
+    @SerialName("access_token") val accessToken: String,
+    @SerialName("refresh_token") val refreshToken: String? = null,
+    @SerialName("expires_in") val expiresIn: Long = 3600,
+    val user: AuthUserDto,
+)
+
+@Serializable
+data class DeckDto(
+    val id: String,
+    val title: String,
+    val description: String = "",
+    @SerialName("owner_id") val ownerId: String,
+    @SerialName("invite_code") val inviteCode: String = "",
+    @SerialName("is_public") val isPublic: Boolean = false,
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("updated_at") val updatedAt: String,
+)
+
+@Serializable
+data class DeckMemberDto(
+    @SerialName("deck_id") val deckId: String,
+    @SerialName("user_id") val userId: String,
+    val role: String = "editor",
+    @SerialName("daily_goal") val dailyGoal: Int = 20,
+    @SerialName("current_streak") val currentStreak: Int = 0,
+    @SerialName("longest_streak") val longestStreak: Int = 0,
+    @SerialName("last_studied_date") val lastStudiedDate: String? = null,
+    @SerialName("joined_at") val joinedAt: String? = null,
+)
+
+@Serializable
+data class DeckCreateRequest(
+    val title: String,
+    val description: String,
+    @SerialName("owner_id") val ownerId: String,
+    @SerialName("is_public") val isPublic: Boolean = false,
+)
+
+@Serializable
+data class DeckMemberRequest(
+    @SerialName("deck_id") val deckId: String,
+    @SerialName("user_id") val userId: String,
+    val role: String = "owner",
+)
+
+@Serializable
+data class CardFlagRequest(
+    @SerialName("card_id") val cardId: String,
+    @SerialName("user_id") val userId: String,
+    val reason: String,
+)
+
 class SupabaseRemoteDataSource(
     private val config: SupabaseConfig,
     private val client: HttpClient = createClient(config),
 ) {
     private val root = config.url.trimEnd('/')
+
+    suspend fun signIn(email: String, password: String): AuthSessionDto {
+        val response = client.post("$root/auth/v1/token?grant_type=password") {
+            contentType(ContentType.Application.Json)
+            setBody(mapOf("email" to email, "password" to password))
+        }
+        check(response.status.isSuccess()) { "Sign-in failed: ${response.status}" }
+        return response.body()
+    }
+
+    suspend fun signUp(email: String, password: String): AuthSessionDto {
+        val response = client.post("$root/auth/v1/signup") {
+            contentType(ContentType.Application.Json)
+            setBody(mapOf("email" to email, "password" to password))
+        }
+        check(response.status.isSuccess()) { "Sign-up failed: ${response.status}" }
+        return response.body()
+    }
+
+    fun googleAuthUrl(redirectUri: String): String =
+        "$root/auth/v1/authorize?provider=google&redirect_to=${java.net.URLEncoder.encode(redirectUri, Charsets.UTF_8.name())}"
+
+    suspend fun currentUser(accessToken: String): AuthUserDto = client.get("$root/auth/v1/user") {
+        header(HttpHeaders.Authorization, "Bearer $accessToken")
+    }.body()
+
+    suspend fun decksForUser(userId: String): List<DeckDto> {
+        val memberships: List<DeckMemberDto> = client.get("$root/rest/v1/deck_members") {
+            parameter("select", "deck_id,user_id,role,daily_goal,current_streak,longest_streak,last_studied_date,joined_at")
+            parameter("user_id", "eq.$userId")
+        }.body()
+        val ids = memberships.map { it.deckId }.distinct()
+        if (ids.isEmpty()) return emptyList()
+        return client.get("$root/rest/v1/decks") {
+            parameter("select", "id,title,description,owner_id,invite_code,is_public,created_at,updated_at")
+            parameter("id", "in.(${ids.joinToString(",")})")
+            parameter("order", "updated_at.desc")
+        }.body()
+    }
+
+    suspend fun membersForUser(userId: String): List<DeckMemberDto> = client.get("$root/rest/v1/deck_members") {
+        parameter("select", "deck_id,user_id,role,daily_goal,current_streak,longest_streak,last_studied_date,joined_at")
+        parameter("user_id", "eq.$userId")
+    }.body()
+
+    suspend fun createDeck(request: DeckCreateRequest): DeckDto {
+        val response = client.post("$root/rest/v1/decks") {
+            header("Prefer", "return=representation")
+            contentType(ContentType.Application.Json)
+            setBody(request)
+        }
+        check(response.status.isSuccess()) { "Deck creation failed: ${response.status}" }
+        val deck = response.body<List<DeckDto>>().first()
+        val membership = client.post("$root/rest/v1/deck_members") {
+            header("Prefer", "resolution=merge-duplicates,return=minimal")
+            contentType(ContentType.Application.Json)
+            setBody(DeckMemberRequest(deck.id, request.ownerId, "owner"))
+        }
+        check(membership.status.isSuccess()) { "Deck membership creation failed: ${membership.status}" }
+        return deck
+    }
+
+    suspend fun joinDeck(inviteCode: String, userId: String): DeckDto {
+        val matching: List<DeckDto> = client.get("$root/rest/v1/decks") {
+            parameter("select", "id,title,description,owner_id,invite_code,is_public,created_at,updated_at")
+            parameter("invite_code", "eq.$inviteCode")
+        }.body()
+        val deck = matching.firstOrNull() ?: error("Code d'invitation inconnu")
+        val response = client.post("$root/rest/v1/deck_members") {
+            header("Prefer", "resolution=merge-duplicates,return=minimal")
+            contentType(ContentType.Application.Json)
+            setBody(DeckMemberRequest(deck.id, userId, "member"))
+        }
+        check(response.status.isSuccess()) { "Joining deck failed: ${response.status}" }
+        return deck
+    }
+
+    suspend fun cardsForDeck(deckId: String): List<CardDto> = client.get("$root/rest/v1/cards") {
+        parameter("select", "id,deck_id,author_id,anki_note_guid,card_type,front_json,back_json,tags,global_difficulty,total_reviews,status,version,created_at,updated_at")
+        parameter("deck_id", "eq.$deckId")
+        parameter("status", "eq.active")
+        parameter("order", "created_at.asc")
+    }.body()
+
+    suspend fun statesForDeck(deckId: String): List<RemoteStateDto> = client.get("$root/rest/v1/user_card_states") {
+        parameter("select", "user_id,card_id,deck_id,state,stability,difficulty,reps,lapses,interval_days,due_at,last_reviewed_at,updated_at")
+        parameter("deck_id", "eq.$deckId")
+    }.body()
+
+    suspend fun flagCard(request: CardFlagRequest) {
+        val response = client.post("$root/rest/v1/card_flags") {
+            contentType(ContentType.Application.Json)
+            setBody(request)
+        }
+        check(response.status.isSuccess()) { "Card report failed: ${response.status}" }
+    }
 
     suspend fun syncDelta(request: SyncDeltaRequest): SyncDeltaResponse = client.post("$root/rest/v1/rpc/sync_delta") {
         contentType(ContentType.Application.Json)

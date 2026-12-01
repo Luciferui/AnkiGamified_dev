@@ -8,8 +8,16 @@ import androidx.room.Query
 @Dao
 interface DeckDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(deck: DeckEntity)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertAll(decks: List<DeckEntity>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertMembers(members: List<DeckMemberEntity>)
     @Query("SELECT * FROM decks ORDER BY title COLLATE NOCASE") suspend fun all(): List<DeckEntity>
+}
+
+@Dao
+interface DeckMemberDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertAll(members: List<DeckMemberEntity>)
+    @Query("SELECT * FROM deck_members WHERE user_id = :userId") suspend fun forUser(userId: String): List<DeckMemberEntity>
+    @Query("SELECT * FROM deck_members WHERE deck_id = :deckId AND user_id = :userId") suspend fun get(deckId: String, userId: String): DeckMemberEntity?
 }
 
 @Dao
@@ -39,6 +47,10 @@ interface UserCardStateDao {
     @Query("SELECT COUNT(*) FROM user_card_states WHERE user_id = :userId AND deck_id = :deckId AND due_at <= :now") suspend fun dueCount(userId: String, deckId: String, now: Long): Int
     @Query("SELECT COUNT(*) FROM user_card_states WHERE user_id = :userId AND deck_id = :deckId AND reps = 0") suspend fun newCount(userId: String, deckId: String): Int
     @Query("SELECT COUNT(*) FROM user_card_states WHERE user_id = :userId AND deck_id = :deckId AND reps > 0") suspend fun reviewedCount(userId: String, deckId: String): Int
+    @Query("""SELECT COUNT(*) FROM user_card_states WHERE user_id = :userId AND deck_id = :deckId
+        AND reps > 0 AND stability > 0 AND last_reviewed_at IS NOT NULL
+        AND POWER(1.0 + (19.0 / 81.0) * (MAX(0.0, (:now - last_reviewed_at) / 86400000.0) / stability), -0.5) >= 0.90""")
+    suspend fun masteredCount(userId: String, deckId: String, now: Long): Int
 }
 
 @Dao
@@ -47,6 +59,7 @@ interface ReviewLogDao {
     @Query("SELECT * FROM review_logs WHERE sync_status = 'PENDING_PUSH' ORDER BY reviewed_at ASC LIMIT :limit") suspend fun pending(limit: Int = 500): List<ReviewLogEntity>
     @Query("SELECT * FROM review_logs WHERE deck_id = :deckId AND sync_status = 'PENDING_PUSH' ORDER BY reviewed_at ASC LIMIT :limit") suspend fun pending(deckId: String, limit: Int): List<ReviewLogEntity>
     @Query("SELECT * FROM review_logs WHERE id = :id") suspend fun getById(id: String): ReviewLogEntity?
+    @Query("SELECT COUNT(*) FROM review_logs WHERE deck_id = :deckId AND sync_status = 'PENDING_PUSH'") suspend fun pendingCount(deckId: String): Int
     @Query("UPDATE review_logs SET sync_status = 'SYNCED' WHERE id IN (:ids)") suspend fun markSynced(ids: List<String>)
 }
 
@@ -55,6 +68,7 @@ interface PendingCardMutationDao {
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insert(mutation: PendingCardMutationEntity)
     @Query("SELECT * FROM pending_card_mutations WHERE deck_id = :deckId AND sync_status = 'PENDING_PUSH' ORDER BY created_at ASC") suspend fun pending(deckId: String): List<PendingCardMutationEntity>
     @Query("UPDATE pending_card_mutations SET sync_status = 'SYNCED' WHERE id IN (:ids)") suspend fun markSynced(ids: List<String>)
+    @Query("SELECT COUNT(*) FROM pending_card_mutations WHERE deck_id = :deckId AND sync_status = 'PENDING_PUSH'") suspend fun pendingCount(deckId: String): Int
 }
 
 @Dao

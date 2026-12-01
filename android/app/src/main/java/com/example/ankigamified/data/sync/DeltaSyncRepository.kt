@@ -118,7 +118,7 @@ class DeltaSyncRepository(
 
     suspend fun cacheMedia(fileName: String): File = remote.downloadMedia(fileName, File(context.cacheDir, "card-media"))
 
-    suspend fun registerLocalMedia(file: File, contentType: String) {
+    suspend fun registerLocalMedia(file: File, contentType: String): String {
         val hash = file.inputStream().use { input ->
             val digest = java.security.MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(8192)
@@ -130,6 +130,7 @@ class DeltaSyncRepository(
         target.parentFile?.mkdirs()
         if (!target.exists()) file.copyTo(target)
         database.syncDao().upsertMedia(LocalMediaEntity("$hash.$extension", target.absolutePath, false, contentType))
+        return "$hash.$extension"
     }
 
     companion object {
