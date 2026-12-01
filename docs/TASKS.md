@@ -4,6 +4,7 @@
 
 ## Phase 1 — Base de données Supabase & Parseur `.apkg` (Backend Python)
 - [x] **T1.1 — Déploiement du schéma SQL :** Appliquer `docs/SCHEMA.sql` sur l'instance Supabase via `DATABASE_URL` (depuis `.env`), créer le bucket Storage public `card-media` s'il n'existe pas, et écrire un test d'intégration `backend/tests/test_schema.py` vérifiant l'insertion d'un `review_log` et le recalcul automatique de `global_difficulty` via trigger.
+- [x] **T1.2-K — Module Kotlin pur `:core:anki-parser` :** Ajouter un parseur JVM/Android des archives `.apkg` avec SQLite et Zstandard, extraction des cartes basiques et cloze, résolution des médias par SHA-256 et tests JUnit sur la fixture réelle.
 - [ ] **T1.2 — Parseur `.apkg` pur (extraction & normalisation) :** Créer `backend/app/apkg_parser.py` capable de lire une archive `.apkg` (ZIP + décompression Zstd si `collection.anki21b`), extraire les `notes` (séparateur `0x1f`), détecter `basic` vs `cloze` (`{{c1::...}}`), nettoyer le HTML, résoudre le fichier `media` et calculer le hash SHA-256 de chaque fichier média. Valider avec `pytest` sur `tests/fixtures/sample_deck.apkg`.
 - [ ] **T1.3 — Pipeline d'import Supabase & API FastAPI :** Créer `backend/app/importer.py` et `backend/app/main.py` (`POST /api/v1/decks/{deck_id}/import-apkg`) pour uploader les médias dédupliqués par SHA-256 vers `card-media` et faire un upsert idempotent des cartes (`ON CONFLICT (deck_id, anki_note_guid)`). Tester en intégration avec `pytest` sur `tests/fixtures/sample_deck.apkg`.
 

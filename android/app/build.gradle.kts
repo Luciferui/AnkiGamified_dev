@@ -43,6 +43,8 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:anki-parser"))
+    implementation("com.github.luben:zstd-jni:${libs.versions.zstdJni.get()}@aar")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
