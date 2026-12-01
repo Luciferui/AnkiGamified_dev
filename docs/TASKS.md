@@ -1,0 +1,22 @@
+# TASKS.md — Feuille de route atomique pour l'agent IA
+
+> **Consigne :** Traiter une seule tâche non cochée par session. Valider tous les tests en CLI avant de cocher `[x]` et de commiter.
+
+## Phase 1 — Base de données Supabase & Parseur `.apkg` (Backend Python)
+- [ ] **T1.1 — Déploiement du schéma SQL :** Appliquer `docs/SCHEMA.sql` sur l'instance Supabase via `DATABASE_URL` (depuis `.env`), créer le bucket Storage public `card-media` s'il n'existe pas, et écrire un test d'intégration `backend/tests/test_schema.py` vérifiant l'insertion d'un `review_log` et le recalcul automatique de `global_difficulty` via trigger.
+- [ ] **T1.2 — Parseur `.apkg` pur (extraction & normalisation) :** Créer `backend/app/apkg_parser.py` capable de lire une archive `.apkg` (ZIP + décompression Zstd si `collection.anki21b`), extraire les `notes` (séparateur `0x1f`), détecter `basic` vs `cloze` (`{{c1::...}}`), nettoyer le HTML, résoudre le fichier `media` et calculer le hash SHA-256 de chaque fichier média. Valider avec `pytest` sur `tests/fixtures/sample_deck.apkg`.
+- [ ] **T1.3 — Pipeline d'import Supabase & API FastAPI :** Créer `backend/app/importer.py` et `backend/app/main.py` (`POST /api/v1/decks/{deck_id}/import-apkg`) pour uploader les médias dédupliqués par SHA-256 vers `card-media` et faire un upsert idempotent des cartes (`ON CONFLICT (deck_id, anki_note_guid)`). Tester en intégration avec `pytest` sur `tests/fixtures/sample_deck.apkg`.
+
+## Phase 2 — Noyau FSRS & Gamification (Module pur Kotlin)
+- [ ] **T2.1 — Moteur FSRS-4.5/5 en Kotlin :** Implémenter `FsrsScheduler.kt` dans `/android` (calcul de retrievability `R`, mise à jour de `Difficulty D` et `Stability S` pour les notes `1=Again, 2=Hard, 3=Good, 4=Easy`, calcul des prochains intervalles). Initialiser `D` avec `card.globalDifficulty` lors de la première révision. Couvrir tous les cas limites via tests unitaires JUnit4 (`FsrsSchedulerTest.kt`).
+- [ ] **T2.2 — Moteur de Combo & XP :** Implémenter `GamificationEngine.kt` (multiplicateur de combo sur série sans `Again`, bonus de rapidité sous 5 secondes, malus/reset propre sur échec) et ses tests unitaires (`GamificationEngineTest.kt`).
+
+## Phase 3 — Couche Data Offline-First & Delta Sync (Android Room + Ktor)
+- [ ] **T3.1 — Base locale Room & DAOs :** Créer les entités Room (`DeckEntity`, `CardEntity`, `UserCardStateEntity`, `ReviewLogEntity` avec flag `isSynced`) et leurs DAOs (requête des cartes dues, file d'attente des logs non synchronisés). Tester avec Robolectric (`LocalDatabaseTest.kt`).
+- [ ] **T3.2 — Client Supabase & Delta Sync :** Implémenter les DTO `@Serializable` alignés sur `docs/API_CONTRACT.md`, le client Ktor (`SupabaseApiClient.kt`) et le `SyncRepository.kt` (push `review_logs` + `user_card_states`, pull `cards` + `global_difficulty` via `sync_delta`, mise en cache locale des médias audio/image). Tester avec un client Ktor mocké (`SyncRepositoryTest.kt`).
+
+## Phase 4 — Interface Jetpack Compose & Gamification (Android UI)
+- [ ] **T4.1 — Écran d'authentification & Liste des paquets :** Implémenter la connexion Supabase Auth, la création de paquet, la jointure via `invite_code`, et l'écran d'accueil affichant le nombre de cartes dues et le streak par paquet.
+- [ ] **T4.2 — Écran de révision gamifié :** Implémenter l'affichage des cartes (`basic` et rendu interactif des `cloze`), lecture audio des médias, jauge de combo animée, gain d'XP en direct, affichage de la difficulté communautaire (`D_global`) et boutons `Again / Hard / Good / Easy` affichant le prochain intervalle FSRS.
+- [ ] **T4.3 — Ajout collaboratif & Signalement in-app :** Ajouter l'écran de création/édition de carte dans un paquet partagé (avec upload d'image/audio vers `card-media`) et le bouton de signalement (`card_flags`).
+- [ ] **T4.4 — Écran Leaderboard & Statistiques détaillées :** Implémenter l'écran Leaderboard d'un paquet consommant `get_deck_leaderboard` avec onglets/tris par **Score de Maîtrise Pondéré**, **Rétention Mature**, **Vélocité (temps médian)**, **Streak** et **Contributions**, plus un résumé graphique personnel.

@@ -1,0 +1,183 @@
+# API_CONTRACT.md — Contrat d'interface Client Android <-> Serveur
+
+Tous les échanges utilisent `Content-Type: application/json`, encodage UTF-8, dates au format ISO-8601 UTC (`2026-12-01T15:00:00Z`), et clés JSON en `snake_case`.
+
+## 1. Authentification & En-têtes requis
+- **App Android -> Supabase PostgREST / RPC :**
+  - `apikey: <SUPABASE_ANON_KEY>`
+  - `Authorization: Bearer <USER_JWT_ACCESS_TOKEN>`
+- **Scripts d'import / Backend Admin :**
+  - `apikey: <SUPABASE_SERVICE_ROLE_KEY>`
+  - `Authorization: Bearer <SUPABASE_SERVICE_ROLE_KEY>`
+
+---
+
+## 2. Synchronisation Delta (Offline-First)
+
+### `POST /rest/v1/rpc/sync_delta`
+Envoie les révisions effectuées hors-ligne, met à jour les états FSRS et récupère les nouvelles cartes ainsi que les difficultés globales recalculées (`global_difficulty`) depuis `since`.
+
+**Requête JSON :**
+```json
+{
+  "p_deck_id": "550e8400-e29b-41d4-a716-446655440000",
+  "p_since": "2026-12-01T10:00:00Z",
+  "p_reviews": [
+    {
+      "id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+      "card_id": "123e4567-e89b-12d3-a456-426614174000",
+      "rating": 3,
+      "response_time_ms": 2450,
+      "combo_count": 4,
+      "xp_earned": 18,
+      "scheduled_days": 3.2,
+      "elapsed_days": 1.0,
+      "reviewed_at": "2026-12-01T14:22:10Z"
+    }
+  ],
+  "p_states": [
+    {
+      "card_id": "123e4567-e89b-12d3-a456-426614174000",
+      "state": "review",
+      "stability": 3.2,
+      "difficulty": 5.4,
+      "reps": 2,
+      "lapses": 0,
+      "interval_days": 3.2,
+      "due_at": "2026-12-04T14:22:10Z",
+      "last_reviewed_at": "2026-12-01T14:22:10Z",
+      "updated_at": "2026-12-01T14:22:10Z"
+    }
+  ]
+}
+
+```
+
+**Réponse `200 OK` :**
+
+```json
+{
+  "server_time": "2026-12-01T14:25:00Z",
+  "cards": [
+    {
+      "id": "123e4567-e89b-12d3-a456-426614174000",
+      "deck_id": "550e8400-e29b-41d4-a716-446655440000",
+      "author_id": "770e8400-e29b-41d4-a716-446655440111",
+      "anki_note_guid": "abc123xyz",
+      "card_type": "cloze",
+      "front_json": {
+        "text": "La capitale du Japon est {{c1::Tokyo}}.",
+        "html": "La capitale du Japon est <b>{{c1::Tokyo}}</b>.",
+        "media": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.mp3"]
+      },
+      "back_json": {
+        "text": "Tokyo (東京)",
+        "html": "Tokyo (東京)",
+        "media": []
+      },
+      "tags": ["geographie", "japon"],
+      "global_difficulty": 4.92,
+      "total_reviews": 12,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-11-30T09:00:00Z",
+      "updated_at": "2026-12-01T14:25:00Z"
+    }
+  ],
+  "user_card_states": []
+}
+
+```
+
+**Codes d'erreur :**
+
+* `401 Unauthorized` : JWT absent ou expiré.
+* `400 / 403` (`Forbidden: user is not a member of deck`) : L'utilisateur n'appartient pas au paquet.
+
+---
+
+## 3. Leaderboard & Statistiques par Paquet
+
+### `POST /rest/v1/rpc/get_deck_leaderboard`
+
+**Requête JSON :**
+
+```json
+{
+  "p_deck_id": "550e8400-e29b-41d4-a716-446655440000"
+}
+
+```
+
+**Réponse `200 OK` :**
+
+```json
+[
+  {
+    "user_id": "770e8400-e29b-41d4-a716-446655440111",
+    "username": "marcel",
+    "avatar_url": null,
+    "weighted_mastery_score": 142.65,
+    "mastered_cards_count": 28,
+    "total_cards_reviewed": 45,
+    "mature_retention_rate": 0.92,
+    "median_response_ms": 1850.0,
+    "current_streak": 7,
+    "longest_streak": 14,
+    "contribution_score": 12,
+    "total_deck_xp": 1540
+  }
+]
+
+```
+
+---
+
+## 4. Ajout Collaboratif & Signalement de Cartes
+
+### `POST /rest/v1/cards` (Ajout d'une carte dans le paquet commun)
+
+**En-tête additionnel :** `Prefer: return=representation`
+
+**Requête JSON :**
+
+```json
+{
+  "deck_id": "550e8400-e29b-41d4-a716-446655440000",
+  "author_id": "770e8400-e29b-41d4-a716-446655440111",
+  "card_type": "basic",
+  "front_json": { "text": "Recto", "html": "Recto", "media": [] },
+  "back_json": { "text": "Verso", "html": "Verso", "media": [] },
+  "tags": ["vocabulaire"]
+}
+
+```
+
+### `POST /rest/v1/card_flags` (Signaler une carte erronée)
+
+```json
+{
+  "card_id": "123e4567-e89b-12d3-a456-426614174000",
+  "user_id": "770e8400-e29b-41d4-a716-446655440111",
+  "reason": "Faute d'orthographe sur la réponse"
+}
+
+```
+
+---
+
+## 5. Stockage des Médias & Import `.apkg`
+
+* **Upload média :** `POST /storage/v1/object/card-media/<sha256>.<ext>` (avec `x-upsert: true`).
+* **Lecture publique média :** `GET /storage/v1/object/public/card-media/<sha256>.<ext>`.
+* **Endpoint Backend Python (Import `.apkg`) :** `POST /api/v1/decks/{deck_id}/import-apkg` (`multipart/form-data` avec champ `file: .apkg`).
+* **Réponse `200 OK` :**
+```json
+{
+  "deck_id": "550e8400-e29b-41d4-a716-446655440000",
+  "cards_imported": 10,
+  "cards_updated": 0,
+  "media_uploaded": 2
+}
+
+```
