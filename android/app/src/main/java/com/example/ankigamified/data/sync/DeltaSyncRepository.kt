@@ -170,7 +170,8 @@ internal fun UserCardStateEntity.toDto() = UserCardStateDto(
 internal fun CardDto.toEntity() = CardEntity(
     id = id, deckId = deckId, authorId = authorId, ankiNoteGuid = ankiNoteGuid, cardType = cardType,
     frontJson = frontJson.toString(), backJson = backJson.toString(), tagsJson = Json.encodeToString(tags),
-    globalDifficulty = globalDifficulty, totalReviews = totalReviews, status = status, version = version,
+    globalDifficulty = globalDifficulty, totalReviews = totalReviews, difficultySum = difficultySum,
+    status = status, flagCount = flagCount, version = version,
     createdAt = createdAt.toEpochMillis(), updatedAt = updatedAt.toEpochMillis(),
 )
 

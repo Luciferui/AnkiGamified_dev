@@ -5,6 +5,7 @@ import io.ktor.client.call.body
 import io.ktor.client.engine.android.Android
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.plugins.auth.Auth
 import io.ktor.client.plugins.auth.providers.BearerTokens
 import io.ktor.client.plugins.auth.providers.bearer
@@ -19,6 +20,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -82,7 +84,9 @@ data class CardDto(
     val tags: List<String> = emptyList(),
     @SerialName("global_difficulty") val globalDifficulty: Double,
     @SerialName("total_reviews") val totalReviews: Int,
+    @SerialName("difficulty_sum") val difficultySum: Double = 0.0,
     val status: String,
+    @SerialName("flag_count") val flagCount: Int = 0,
     val version: Int,
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String,
@@ -152,7 +156,7 @@ data class DeckMemberDto(
     @SerialName("current_streak") val currentStreak: Int = 0,
     @SerialName("longest_streak") val longestStreak: Int = 0,
     @SerialName("last_studied_date") val lastStudiedDate: String? = null,
-    @SerialName("joined_at") val joinedAt: String? = null,
+    @SerialName("joined_at") val joinedAt: String,
 )
 
 @Serializable
@@ -260,7 +264,7 @@ class SupabaseRemoteDataSource(
     }
 
     suspend fun cardsForDeck(deckId: String): List<CardDto> = client.get("$root/rest/v1/cards") {
-        parameter("select", "id,deck_id,author_id,anki_note_guid,card_type,front_json,back_json,tags,global_difficulty,total_reviews,status,version,created_at,updated_at")
+        parameter("select", "id,deck_id,author_id,anki_note_guid,card_type,front_json,back_json,tags,global_difficulty,total_reviews,difficulty_sum,status,flag_count,version,created_at,updated_at")
         parameter("deck_id", "eq.$deckId")
         parameter("status", "eq.active")
         parameter("order", "created_at.asc")
@@ -299,8 +303,17 @@ class SupabaseRemoteDataSource(
     }
 
     suspend fun uploadMedia(file: File, fileName: String, contentType: String) {
+        require(MEDIA_REFERENCE.matches(fileName)) { "Invalid content-addressed media name" }
         val url = "$root/storage/v1/object/card-media/$fileName"
-        if (client.head(url).status.isSuccess()) return
+        val existing = try {
+            client.head(url)
+        } catch (error: ClientRequestException) {
+            if (error.response.status == HttpStatusCode.NotFound) null else throw error
+        }
+        if (existing?.status?.isSuccess() == true) return
+        if (existing != null && existing.status != HttpStatusCode.NotFound) {
+            error("Media existence check failed: ${existing.status}")
+        }
         val response = client.post(url) {
             header("x-upsert", "true")
             header(HttpHeaders.ContentType, contentType)
@@ -310,6 +323,7 @@ class SupabaseRemoteDataSource(
     }
 
     suspend fun downloadMedia(fileName: String, cacheDirectory: File): File {
+        require(MEDIA_REFERENCE.matches(fileName)) { "Invalid content-addressed media name" }
         val output = File(cacheDirectory, fileName)
         if (output.exists() && output.length() > 0) return output
         output.parentFile?.mkdirs()
@@ -320,6 +334,7 @@ class SupabaseRemoteDataSource(
 
     companion object {
         fun createClient(config: SupabaseConfig): HttpClient = HttpClient(Android) {
+            expectSuccess = true
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; explicitNulls = false }) }
             install(HttpTimeout) { requestTimeoutMillis = 60_000; connectTimeoutMillis = 15_000; socketTimeoutMillis = 60_000 }
             install(Auth) {
@@ -333,5 +348,7 @@ class SupabaseRemoteDataSource(
                 header(HttpHeaders.Accept, ContentType.Application.Json)
             }
         }
+
+        private val MEDIA_REFERENCE = Regex("^[0-9a-f]{64}\\.[a-z0-9]{1,10}$")
     }
 }

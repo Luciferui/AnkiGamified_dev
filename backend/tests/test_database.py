@@ -13,15 +13,19 @@ Covers:
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Iterator
+from urllib.parse import urlparse
 
 import psycopg
 import pytest
 
-from backend.app.db import apply_migrations, get_db_connection
+from dotenv import load_dotenv
+
+from backend.app.db import REPO_ROOT, apply_migrations, get_db_connection
 
 
 @contextmanager
@@ -170,13 +174,32 @@ def _make_review_payload(
 
 @pytest.fixture(scope="module")
 def db_migrated() -> Iterator[psycopg.Connection]:
-    """Apply ordered migrations once and yield a live PostgreSQL connection."""
+    """Apply migrations only to a configured non-production integration database."""
+    load_dotenv(REPO_ROOT / ".env")
+    test_url = os.environ.get("ANKI_TEST_DATABASE_URL")
+    database_url = test_url or os.environ.get("DATABASE_URL")
+    if not database_url:
+        pytest.skip("Database integration tests need DATABASE_URL or ANKI_TEST_DATABASE_URL")
+
+    parsed = urlparse(database_url)
+    host = parsed.hostname or ""
+    configured_project = os.environ.get("SUPABASE_URL", "https://qgsrqhjqfwhjswfqbmgf.supabase.co")
+    project_ref = (urlparse(configured_project).hostname or "").split(".")[0]
+    targets_production = bool(project_ref) and (
+        project_ref in host or (parsed.username or "").endswith(f".{project_ref}")
+    )
+    if targets_production:
+        pytest.skip("Database integration tests are disabled for the configured production Supabase project")
+    if test_url:
+        os.environ["DATABASE_URL"] = test_url
+
     with get_db_connection() as conn:
         applied = apply_migrations(conn)
         assert applied == [
-            "0001_initial_schema.sql",
-            "0002_global_difficulty_trigger.sql",
-            "0003_rpc_sync_and_leaderboard.sql",
+            "20261201000000_initial_schema.sql",
+            "20261201000001_global_difficulty_trigger.sql",
+            "20261201000002_rpc_sync_and_leaderboard.sql",
+            "20261201000003_internal_rpc_permissions.sql",
         ]
         # Verify idempotent re-application succeeds cleanly
         apply_migrations(conn)

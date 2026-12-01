@@ -288,9 +288,32 @@ fun ReviewScreen(state: ReviewUiState, onEvent: (ReviewUiEvent) -> Unit, onBack:
             when {
                 state.loading && card == null -> CircularProgressIndicator(Modifier.padding(40.dp))
                 state.finished -> Column(Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Text("🎉", fontSize = 52.sp)
-                    Text("Session terminée", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text("${state.xp} XP gagnés · Combo final x${comboMultiplier(state.combo)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    when {
+                        state.availableCards == 0 -> {
+                            Text("📚", fontSize = 52.sp)
+                            Text("Ce paquet est vide", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                            Text("Ajoutez une carte ou importez un paquet Anki pour commencer.", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                        }
+                        state.earlyReviewMode -> {
+                            Text("🎉", fontSize = 52.sp)
+                            Text("Session terminée", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                            Text("${state.xp} XP gagnés · Combo final x${comboMultiplier(state.combo)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        else -> {
+                            Text("🎉", fontSize = 52.sp)
+                            Text(
+                                if (state.totalCards == 0) "Aucune carte n'est due aujourd'hui" else "Toutes les cartes du jour sont révisées",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text("${state.xp} XP gagnés · Combo final x${comboMultiplier(state.combo)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(12.dp))
+                            Button(onClick = { onEvent(ReviewUiEvent.ReviewEarly) }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                                Text("Réviser en avance")
+                            }
+                        }
+                    }
                 }
                 card != null -> {
                     CardFace(card, state.showingAnswer, Modifier.fillMaxWidth().weight(1f))

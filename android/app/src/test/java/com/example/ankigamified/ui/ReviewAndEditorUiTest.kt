@@ -20,6 +20,7 @@ import com.example.ankigamified.ui.viewmodel.ReviewCardUi
 import com.example.ankigamified.ui.viewmodel.ReviewUiEvent
 import com.example.ankigamified.ui.viewmodel.ReviewUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +32,32 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class ReviewAndEditorUiTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun noDueCardsOffersAdvanceReviewWhenTheDeckHasCards() {
+        val state = ReviewUiState(deckId = "deck", totalCards = 0, availableCards = 3)
+        var startedEarly = false
+        compose.setContent {
+            MaterialTheme {
+                ReviewScreen(state, onEvent = { if (it == ReviewUiEvent.ReviewEarly) startedEarly = true })
+            }
+        }
+
+        compose.onNodeWithText("Aucune carte n'est due aujourd'hui").assertIsDisplayed()
+        compose.onNodeWithText("Réviser en avance").assertIsDisplayed().performClick()
+        assertTrue(startedEarly)
+    }
+
+    @Test fun emptyDeckExplainsThatThereAreNoCardsToReview() {
+        compose.setContent {
+            MaterialTheme {
+                ReviewScreen(ReviewUiState(deckId = "deck"), onEvent = {})
+            }
+        }
+
+        compose.onNodeWithText("Ce paquet est vide").assertIsDisplayed()
+        compose.onNodeWithText("Réviser en avance").assertDoesNotExist()
+        assertFalse(ReviewUiState(deckId = "deck").earlyReviewMode)
+    }
 
     @Test fun reviewFlipGoodIncrementsComboAndXpThenShowsNextCard() {
         val first = sampleCard("one", "Question one", "Answer one")

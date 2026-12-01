@@ -288,7 +288,7 @@ BEGIN
     SELECT
       id, deck_id, author_id, anki_note_guid, card_type,
       front_json, back_json, tags, global_difficulty,
-      total_reviews, status, version, created_at, updated_at
+      total_reviews, difficulty_sum, status, flag_count, version, created_at, updated_at
     FROM public.cards
     WHERE deck_id = p_deck_id
       AND (p_since IS NULL OR updated_at > p_since)

@@ -162,7 +162,7 @@ class AppRepository(
     suspend fun createDeck(title: String, description: String, userId: String): DeckSummary {
         val dto = remote.createDeck(DeckCreateRequest(title.trim(), description.trim(), userId))
         val member = remote.membersForUser(userId).firstOrNull { it.deckId == dto.id }
-            ?: DeckMemberDto(dto.id, userId, role = "owner")
+            ?: DeckMemberDto(dto.id, userId, role = "owner", joinedAt = Instant.now().toString())
         database.withTransaction {
             database.deckDao().upsert(dto.toEntity())
             database.deckMemberDao().upsertAll(listOf(member.toEntity()))
@@ -172,7 +172,7 @@ class AppRepository(
 
     suspend fun joinDeck(inviteCode: String, userId: String): DeckSummary {
         val dto = remote.joinDeck(inviteCode.trim(), userId)
-        val member = DeckMemberDto(dto.id, userId, role = "member")
+        val member = DeckMemberDto(dto.id, userId, role = "member", joinedAt = Instant.now().toString())
         database.withTransaction {
             database.deckDao().upsert(dto.toEntity())
             database.deckMemberDao().upsertAll(listOf(member.toEntity()))
@@ -187,6 +187,10 @@ class AppRepository(
     }
 
     suspend fun reviewQueue(userId: String, deckId: String) = database.userCardStateDao().dueQueue(userId, deckId, System.currentTimeMillis())
+
+    suspend fun earlyReviewQueue(userId: String, deckId: String) = database.userCardStateDao().allActiveQueue(userId, deckId)
+
+    suspend fun activeCardCount(deckId: String) = database.cardDao().activeCount(deckId)
 
     suspend fun state(userId: String, cardId: String) = database.userCardStateDao().forCards(userId, listOf(cardId)).firstOrNull()
 
@@ -352,13 +356,14 @@ class AppRepository(
 
     private fun DeckMemberDto.toEntity() = DeckMemberEntity(
         deckId, userId, role, dailyGoal, currentStreak, longestStreak, lastStudiedDate,
-        joinedAt?.toMillis() ?: System.currentTimeMillis(),
+        joinedAt.toMillis(),
     )
 
     private fun CardDto.toEntity() = CardEntity(
         id, deckId, authorId, ankiNoteGuid, cardType, frontJson.toString(), backJson.toString(),
-        kotlinx.serialization.json.Json.encodeToString(tags), globalDifficulty, totalReviews,
+        kotlinx.serialization.json.Json.encodeToString(tags), globalDifficulty, totalReviews, difficultySum,
         createdAt = createdAt.toMillis(), updatedAt = updatedAt.toMillis(), status = status, version = version,
+        flagCount = flagCount,
     )
 
     private fun RemoteStateDto.toEntity() = com.example.ankigamified.data.local.UserCardStateEntity(

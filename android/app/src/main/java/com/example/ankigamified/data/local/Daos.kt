@@ -30,6 +30,7 @@ interface CardDao {
     @Query("SELECT COUNT(*) FROM cards WHERE deck_id = :deckId AND status = 'flagged'") suspend fun flaggedCount(deckId: String): Int
     @Query("SELECT * FROM cards WHERE deck_id = :deckId AND status = 'flagged' ORDER BY updated_at DESC") suspend fun flagged(deckId: String): List<CardEntity>
     @Query("SELECT COUNT(*) FROM cards WHERE deck_id = :deckId") suspend fun count(deckId: String): Int
+    @Query("SELECT COUNT(*) FROM cards WHERE deck_id = :deckId AND status = 'active'") suspend fun activeCount(deckId: String): Int
     @Query("SELECT * FROM cards WHERE deck_id = :deckId AND status = 'active' ORDER BY global_difficulty DESC, total_reviews DESC LIMIT :limit")
     suspend fun mostDifficult(deckId: String, limit: Int = 5): List<CardEntity>
     @Query("SELECT anki_note_guid FROM cards WHERE deck_id = :deckId AND anki_note_guid IN (:guids)")
@@ -42,15 +43,22 @@ interface UserCardStateDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(state: UserCardStateEntity)
     @Query("SELECT * FROM user_card_states WHERE user_id = :userId AND card_id IN (:cardIds)") suspend fun forCards(userId: String, cardIds: List<String>): List<UserCardStateEntity>
     @Query("""SELECT c.id AS cardId, c.deck_id AS deckId, c.front_json AS frontJson, c.back_json AS backJson,
-        c.global_difficulty AS globalDifficulty, u.state AS state, u.stability AS stability,
-        u.difficulty AS difficulty, u.reps AS reps, u.due_at AS dueAt
-        FROM user_card_states u JOIN cards c ON c.id = u.card_id
-        WHERE u.user_id = :userId AND u.deck_id = :deckId AND u.due_at <= :now AND c.status = 'active'
-        ORDER BY u.due_at ASC, u.stability ASC, c.global_difficulty DESC""")
+        c.global_difficulty AS globalDifficulty, COALESCE(u.state, 'new') AS state, COALESCE(u.stability, 0.0) AS stability,
+        COALESCE(u.difficulty, c.global_difficulty) AS difficulty, COALESCE(u.reps, 0) AS reps, COALESCE(u.due_at, 0) AS dueAt
+        FROM cards c LEFT JOIN user_card_states u ON u.card_id = c.id AND u.user_id = :userId
+        WHERE c.deck_id = :deckId AND COALESCE(u.due_at, 0) <= :now AND c.status = 'active'
+        ORDER BY COALESCE(u.due_at, 0) ASC, COALESCE(u.stability, 0.0) ASC, c.global_difficulty DESC""")
     suspend fun dueQueue(userId: String, deckId: String, now: Long): List<DueCardRow>
-    @Query("SELECT COUNT(*) FROM user_card_states WHERE user_id = :userId AND deck_id = :deckId AND due_at <= :now") suspend fun dueCount(userId: String, deckId: String, now: Long): Int
-    @Query("SELECT COUNT(*) FROM user_card_states WHERE user_id = :userId AND deck_id = :deckId AND reps = 0") suspend fun newCount(userId: String, deckId: String): Int
-    @Query("SELECT COUNT(*) FROM user_card_states WHERE user_id = :userId AND deck_id = :deckId AND reps > 0") suspend fun reviewedCount(userId: String, deckId: String): Int
+    @Query("""SELECT c.id AS cardId, c.deck_id AS deckId, c.front_json AS frontJson, c.back_json AS backJson,
+        c.global_difficulty AS globalDifficulty, COALESCE(u.state, 'new') AS state, COALESCE(u.stability, 0.0) AS stability,
+        COALESCE(u.difficulty, c.global_difficulty) AS difficulty, COALESCE(u.reps, 0) AS reps, COALESCE(u.due_at, 0) AS dueAt
+        FROM cards c LEFT JOIN user_card_states u ON u.card_id = c.id AND u.user_id = :userId
+        WHERE c.deck_id = :deckId AND c.status = 'active'
+        ORDER BY COALESCE(u.due_at, 0) ASC, COALESCE(u.stability, 0.0) ASC, c.global_difficulty DESC""")
+    suspend fun allActiveQueue(userId: String, deckId: String): List<DueCardRow>
+    @Query("SELECT COUNT(*) FROM cards c LEFT JOIN user_card_states u ON u.card_id = c.id AND u.user_id = :userId WHERE c.deck_id = :deckId AND c.status = 'active' AND COALESCE(u.due_at, 0) <= :now") suspend fun dueCount(userId: String, deckId: String, now: Long): Int
+    @Query("SELECT COUNT(*) FROM cards c LEFT JOIN user_card_states u ON u.card_id = c.id AND u.user_id = :userId WHERE c.deck_id = :deckId AND c.status = 'active' AND COALESCE(u.reps, 0) = 0") suspend fun newCount(userId: String, deckId: String): Int
+    @Query("SELECT COUNT(*) FROM cards c JOIN user_card_states u ON u.card_id = c.id AND u.user_id = :userId WHERE c.deck_id = :deckId AND c.status = 'active' AND u.reps > 0") suspend fun reviewedCount(userId: String, deckId: String): Int
     @Query("""SELECT COUNT(*) FROM user_card_states WHERE user_id = :userId AND deck_id = :deckId
         AND reps > 0 AND stability > 0 AND last_reviewed_at IS NOT NULL
         AND POWER(1.0 + (19.0 / 81.0) * (MAX(0.0, (:now - last_reviewed_at) / 86400000.0) / stability), -0.5) >= 0.90""")

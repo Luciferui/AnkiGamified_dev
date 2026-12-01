@@ -78,7 +78,9 @@ Envoie les révisions effectuées hors-ligne, met à jour les états FSRS et ré
       "tags": ["geographie", "japon"],
       "global_difficulty": 4.92,
       "total_reviews": 12,
+      "difficulty_sum": 43.7,
       "status": "active",
+      "flag_count": 0,
       "version": 1,
       "created_at": "2026-11-30T09:00:00Z",
       "updated_at": "2026-12-01T14:25:00Z"
@@ -171,6 +173,8 @@ Envoie les révisions effectuées hors-ligne, met à jour les états FSRS et ré
 * **Upload média :** `POST /storage/v1/object/card-media/<sha256>.<ext>` (avec `x-upsert: true`).
 * **Lecture publique média :** `GET /storage/v1/object/public/card-media/<sha256>.<ext>`.
 * **Endpoint Backend Python (Import `.apkg`) :** `POST /api/v1/decks/{deck_id}/import-apkg` (`multipart/form-data` avec champ `file: .apkg`).
+  - JWT Supabase requis ; seuls le propriétaire et les éditeurs du paquet peuvent importer.
+  - Les médias sont dédupliqués par SHA-256 ; une référence déjà présente dans `card-media` n'est pas ré-uploader.
 * **Réponse `200 OK` :**
 ```json
 {
@@ -181,3 +185,17 @@ Envoie les révisions effectuées hors-ligne, met à jour les états FSRS et ré
 }
 
 ```
+
+## 6. Correspondance SQL, DTO Kotlin et Room
+
+| Table SQL | DTO Kotlin / usage client | Entité Room |
+| --- | --- | --- |
+| `profiles` | `LeaderboardEntry` expose `username` et `avatar_url` ; l’identité vient de Supabase Auth (`AuthUserDto`) | Non persistée localement |
+| `decks` | `DeckDto` | `DeckEntity` |
+| `deck_members` | `DeckMemberDto` (`joined_at` obligatoire) | `DeckMemberEntity` |
+| `cards` | `CardDto` (`author_id` et `anki_note_guid` nullables ; JSONB en objets ; tags en liste) | `CardEntity` |
+| `card_flags` | `CardFlagRequest` pour l’insertion ; `created_at` est géré par PostgreSQL | Non persistée localement |
+| `user_card_states` | `UserCardStateDto` à l’envoi et `RemoteStateDto` à la réception ; `last_reviewed_at` est nullable | `UserCardStateEntity` |
+| `review_logs` | `ReviewDto` ; l’utilisateur et le paquet sont injectés par `sync_delta`, `synced_at` est géré côté serveur | `ReviewLogEntity` (`sync_status` est un champ local) |
+
+Les RPC de l’application sont `sync_delta` (`SyncDeltaRequest` / `SyncDeltaResponse`) et `get_deck_leaderboard` (`LeaderboardEntry`). `sync_push_reviews` et `sync_pull_delta` sont des fonctions auxiliaires appelées par `sync_delta` sous `SECURITY DEFINER` ; elles ne sont pas directement exécutables par `anon`, `authenticated` ou `service_role` et ne constituent pas des endpoints Android.

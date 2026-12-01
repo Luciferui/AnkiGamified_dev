@@ -10,10 +10,12 @@ import com.example.ankigamified.data.local.SyncStatus
 import com.example.ankigamified.data.local.UserCardStateEntity
 import com.example.ankigamified.data.remote.SupabaseConfig
 import com.example.ankigamified.data.remote.SupabaseRemoteDataSource
+import com.example.ankigamified.data.remote.SyncDeltaRequest
 import com.example.ankigamified.data.sync.DeltaSyncRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -25,10 +27,12 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -81,5 +85,74 @@ class DeltaSyncRepositoryTest {
         assertNotNull(database.cardDao().get("card-new"))
         assertEquals(java.time.Instant.parse("2026-12-01T15:00:00Z").toEpochMilli(), database.syncDao().cursor(deckId)?.lastSyncedAt)
         http.close()
+    }
+
+    @Test fun pendingReviewRemainsInRoomAfterRepositoryRecreationAndOfflineSyncFailure() = runBlocking {
+        val deckId = "offline-deck"
+        val userId = "offline-user"
+        val now = System.currentTimeMillis()
+        database.cardDao().upsert(CardEntity("offline-card", deckId, frontJson = "{}", backJson = "{}", createdAt = now, updatedAt = now))
+        DeltaSyncRepository(
+            context,
+            database,
+            SupabaseRemoteDataSource(SupabaseConfig("https://example.test", "anon") { "jwt" }),
+            userId,
+            scheduleWork = false,
+        ).recordReview(
+            ReviewLogEntity("offline-review", userId, "offline-card", deckId, 3, 900, reviewedAt = now),
+            UserCardStateEntity(userId, "offline-card", deckId, state = "review", stability = 2.0, difficulty = 7.5, reps = 1, intervalDays = 2.0, dueAt = now + 86_400_000, lastReviewedAt = now, updatedAt = now),
+        )
+
+        val offlineHttp = HttpClient(MockEngine { throw IOException("offline") }) {
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+        }
+        try {
+            assertEquals(1, database.reviewLogDao().pendingCount(deckId))
+            assertEquals(7.5, database.userCardStateDao().forCards(userId, listOf("offline-card")).single().difficulty, 0.0001)
+            val repository = DeltaSyncRepository(
+                context,
+                database,
+                SupabaseRemoteDataSource(SupabaseConfig("https://example.test", "anon") { "jwt" }, offlineHttp),
+                userId,
+                scheduleWork = false,
+            )
+            assertTrue(runCatching { repository.syncDeck(deckId) }.isFailure)
+            assertEquals(1, database.reviewLogDao().pendingCount(deckId))
+        } finally {
+            offlineHttp.close()
+        }
+    }
+
+    @Test fun remoteHttpErrorsAreRaisedAndMissingMediaCanBeUploaded() = runBlocking {
+        var uploaded = false
+        val http = HttpClient(MockEngine { request ->
+            when {
+                request.method.value == "HEAD" -> respond("{}", HttpStatusCode.NotFound, headersOf(HttpHeaders.ContentType, "application/json"))
+                request.url.encodedPath.endsWith("/rpc/sync_delta") -> respond("{}", HttpStatusCode.Unauthorized, headersOf(HttpHeaders.ContentType, "application/json"))
+                else -> {
+                    uploaded = true
+                    assertEquals("true", request.headers["x-upsert"])
+                    respond("{}", HttpStatusCode.Created, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+        }) {
+            expectSuccess = true
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+        }
+        val remote = SupabaseRemoteDataSource(SupabaseConfig("https://example.test", "anon") { "jwt" }, http)
+        val mediaFile = java.io.File.createTempFile("image", ".png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        try {
+            remote.uploadMedia(mediaFile, "${"a".repeat(64)}.png", "image/png")
+            assertTrue(uploaded)
+            try {
+                remote.syncDelta(SyncDeltaRequest("deck", "2026-12-01T00:00:00Z", emptyList(), emptyList()))
+                fail("Expected a 401 HTTP response to be raised")
+            } catch (error: ClientRequestException) {
+                assertEquals(HttpStatusCode.Unauthorized, error.response.status)
+            }
+        } finally {
+            mediaFile.delete()
+            http.close()
+        }
     }
 }

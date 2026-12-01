@@ -39,6 +39,8 @@ data class ReviewUiState(
     val deckId: String? = null,
     val cards: List<ReviewCardUi> = emptyList(),
     val totalCards: Int = 0,
+    val availableCards: Int = 0,
+    val earlyReviewMode: Boolean = false,
     val index: Int = 0,
     val showingAnswer: Boolean = false,
     val combo: Int = 0,
@@ -53,11 +55,12 @@ data class ReviewUiState(
 ) {
     val current: ReviewCardUi? get() = cards.getOrNull(index)
     val progress: Float get() = if (totalCards == 0) 1f else (totalCards - cards.size).toFloat() / totalCards
-    val finished: Boolean get() = !loading && cards.isEmpty()
+    val finished: Boolean get() = !loading && error == null && cards.isEmpty()
 }
 
 sealed interface ReviewUiEvent {
     data class Load(val deckId: String) : ReviewUiEvent
+    data object ReviewEarly : ReviewUiEvent
     data object Flip : ReviewUiEvent
     data class Rate(val rating: ReviewRating) : ReviewUiEvent
     data object OpenFlag : ReviewUiEvent
@@ -76,6 +79,7 @@ class ReviewViewModel(private val repository: AppRepository) : ViewModel() {
     fun onEvent(event: ReviewUiEvent) {
         when (event) {
             is ReviewUiEvent.Load -> load(event.deckId)
+            ReviewUiEvent.ReviewEarly -> uiState.value.deckId?.let { load(it, early = true) }
             ReviewUiEvent.Flip -> mutableState.update { it.copy(showingAnswer = !it.showingAnswer) }
             is ReviewUiEvent.Rate -> rate(event.rating)
             ReviewUiEvent.OpenFlag -> mutableState.update { it.copy(showFlagDialog = true) }
@@ -85,13 +89,15 @@ class ReviewViewModel(private val repository: AppRepository) : ViewModel() {
         }
     }
 
-    private fun load(deckId: String) {
-        if (uiState.value.loading && uiState.value.deckId == deckId) return
+    private fun load(deckId: String, early: Boolean = false) {
+        if (uiState.value.loading && uiState.value.deckId == deckId && uiState.value.earlyReviewMode == early) return
         viewModelScope.launch {
-            mutableState.value = ReviewUiState(deckId = deckId, loading = true)
+            mutableState.value = ReviewUiState(deckId = deckId, loading = true, earlyReviewMode = early)
             runCatching {
                 val userId = repository.session()?.userId ?: error("Connectez-vous pour réviser")
-                repository.reviewQueue(userId, deckId).map { row ->
+                val available = repository.activeCardCount(deckId)
+                val queue = if (early) repository.earlyReviewQueue(userId, deckId) else repository.reviewQueue(userId, deckId)
+                val cards = queue.map { row ->
                     val entity = repository.state(userId, row.cardId)
                     val front = parseContent(row.frontJson)
                     val back = parseContent(row.backJson)
@@ -101,16 +107,26 @@ class ReviewViewModel(private val repository: AppRepository) : ViewModel() {
                         globalDifficulty = row.globalDifficulty,
                         memory = MemoryState(
                             state = entity?.state?.let { runCatching { CardReviewState.valueOf(it.uppercase()) }.getOrNull() } ?: CardReviewState.NEW,
-                            stability = entity?.stability ?: 0.0, difficulty = entity?.difficulty ?: row.globalDifficulty,
+                            stability = entity?.stability ?: 0.0,
+                            difficulty = if (row.reps == 0) row.globalDifficulty else entity?.difficulty ?: row.globalDifficulty,
                             reps = row.reps, lapses = entity?.lapses ?: 0,
                         ),
                         lastReviewedAt = entity?.lastReviewedAt,
                     )
                 }
+                cards to available
             }.onSuccess { cards ->
-                mutableState.value = ReviewUiState(deckId = deckId, cards = cards, totalCards = cards.size, intervalLabels = cards.firstOrNull()?.let(::intervals) ?: emptyMap())
+                val (queue, available) = cards
+                mutableState.value = ReviewUiState(
+                    deckId = deckId,
+                    cards = queue,
+                    totalCards = queue.size,
+                    availableCards = available,
+                    earlyReviewMode = early,
+                    intervalLabels = queue.firstOrNull()?.let(::intervals) ?: emptyMap(),
+                )
                 shownAt = System.currentTimeMillis()
-                viewModelScope.launch { cards.flatMap { it.media }.distinct().forEach { file -> runCatching { repository.cacheMedia(file) } } }
+                viewModelScope.launch { queue.flatMap { it.media }.distinct().forEach { file -> runCatching { repository.cacheMedia(file) } } }
             }.onFailure { failure -> mutableState.value = ReviewUiState(deckId = deckId, error = failure.message ?: "Chargement impossible") }
         }
     }
