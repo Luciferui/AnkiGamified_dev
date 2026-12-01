@@ -1,7 +1,17 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
 }
+
+val envFile = rootProject.file("../.env")
+val envValues = if (envFile.exists()) envFile.readLines().mapNotNull { line ->
+    val clean = line.trim()
+    if (clean.isEmpty() || clean.startsWith("#") || !clean.contains('=')) null
+    else clean.substringBefore('=').trim() to clean.substringAfter('=').trim().trim('"', '\'')
+}.toMap() else emptyMap()
+fun quotedBuildConfig(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
     namespace = "com.example.ankigamified"
@@ -39,12 +49,32 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
+    defaultConfig {
+        buildConfigField("String", "SUPABASE_URL", quotedBuildConfig(envValues["SUPABASE_URL"].orEmpty()))
+        buildConfigField("String", "SUPABASE_ANON_KEY", quotedBuildConfig(envValues["SUPABASE_ANON_KEY"].orEmpty()))
+    }
+}
+
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    javaLauncher.set(javaToolchains.launcherFor {
+        languageVersion.set(JavaLanguageVersion.of(17))
+    })
 }
 
 dependencies {
     implementation(project(":core:anki-parser"))
     implementation(project(":core:domain"))
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.ktor.client.core)
+    implementation(libs.ktor.client.android)
+    implementation(libs.ktor.client.content.negotiation)
+    implementation(libs.ktor.serialization.kotlinx.json)
+    implementation(libs.ktor.client.auth)
     implementation("com.github.luben:zstd-jni:${libs.versions.zstdJni.get()}@aar")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
@@ -55,6 +85,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     testImplementation(libs.junit)
+    testImplementation(libs.ktor.client.mock)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

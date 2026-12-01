@@ -13,8 +13,8 @@
 - [x] **T2.2 — Moteur de Combo & XP :** Implémenter `GamificationEngine.kt` (multiplicateur de combo sur série sans `Again`, bonus de rapidité sous 5 secondes, malus/reset propre sur échec) et ses tests unitaires (`GamificationEngineTest.kt`).
 
 ## Phase 3 — Couche Data Offline-First & Delta Sync (Android Room + Ktor)
-- [ ] **T3.1 — Base locale Room & DAOs :** Créer les entités Room (`DeckEntity`, `CardEntity`, `UserCardStateEntity`, `ReviewLogEntity` avec flag `isSynced`) et leurs DAOs (requête des cartes dues, file d'attente des logs non synchronisés). Tester avec Robolectric (`LocalDatabaseTest.kt`).
-- [ ] **T3.2 — Client Supabase & Delta Sync :** Implémenter les DTO `@Serializable` alignés sur `docs/API_CONTRACT.md`, le client Ktor (`SupabaseApiClient.kt`) et le `SyncRepository.kt` (push `review_logs` + `user_card_states`, pull `cards` + `global_difficulty` via `sync_delta`, mise en cache locale des médias audio/image). Tester avec un client Ktor mocké (`SyncRepositoryTest.kt`).
+- [x] **T3.1 — Base locale Room & DAOs :** Créer les entités Room (`DeckEntity`, `CardEntity`, `UserCardStateEntity`, `ReviewLogEntity` avec flag `isSynced`) et leurs DAOs (requête des cartes dues, file d'attente des logs non synchronisés). Tester avec Robolectric (`LocalDatabaseTest.kt`).
+- [x] **T3.2 — Client Supabase & Delta Sync :** Implémenter les DTO `@Serializable` alignés sur `docs/API_CONTRACT.md`, le client Ktor (`SupabaseApiClient.kt`) et le `SyncRepository.kt` (push `review_logs` + `user_card_states`, pull `cards` + `global_difficulty` via `sync_delta`, mise en cache locale des médias audio/image). Tester avec un client Ktor mocké (`SyncRepositoryTest.kt`).
 
 ## Phase 4 — Interface Jetpack Compose & Gamification (Android UI)
 - [ ] **T4.1 — Écran d'authentification & Liste des paquets :** Implémenter la connexion Supabase Auth, la création de paquet, la jointure via `invite_code`, et l'écran d'accueil affichant le nombre de cartes dues et le streak par paquet.
