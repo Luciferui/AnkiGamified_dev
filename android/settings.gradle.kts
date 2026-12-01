@@ -32,3 +32,4 @@ dependencyResolutionManagement {
 rootProject.name = "AnkiGamified"
 include(":app")
 include(":core:anki-parser")
+include(":core:domain")

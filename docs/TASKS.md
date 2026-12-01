@@ -9,8 +9,8 @@
 - [ ] **T1.3 — Pipeline d'import Supabase & API FastAPI :** Créer `backend/app/importer.py` et `backend/app/main.py` (`POST /api/v1/decks/{deck_id}/import-apkg`) pour uploader les médias dédupliqués par SHA-256 vers `card-media` et faire un upsert idempotent des cartes (`ON CONFLICT (deck_id, anki_note_guid)`). Tester en intégration avec `pytest` sur `tests/fixtures/sample_deck.apkg`.
 
 ## Phase 2 — Noyau FSRS & Gamification (Module pur Kotlin)
-- [ ] **T2.1 — Moteur FSRS-4.5/5 en Kotlin :** Implémenter `FsrsScheduler.kt` dans `/android` (calcul de retrievability `R`, mise à jour de `Difficulty D` et `Stability S` pour les notes `1=Again, 2=Hard, 3=Good, 4=Easy`, calcul des prochains intervalles). Initialiser `D` avec `card.globalDifficulty` lors de la première révision. Couvrir tous les cas limites via tests unitaires JUnit4 (`FsrsSchedulerTest.kt`).
-- [ ] **T2.2 — Moteur de Combo & XP :** Implémenter `GamificationEngine.kt` (multiplicateur de combo sur série sans `Again`, bonus de rapidité sous 5 secondes, malus/reset propre sur échec) et ses tests unitaires (`GamificationEngineTest.kt`).
+- [x] **T2.1 — Moteur FSRS-4.5/5 en Kotlin :** Implémenter `FsrsScheduler.kt` dans `/android` (calcul de retrievability `R`, mise à jour de `Difficulty D` et `Stability S` pour les notes `1=Again, 2=Hard, 3=Good, 4=Easy`, calcul des prochains intervalles). Initialiser `D` avec `card.globalDifficulty` lors de la première révision. Couvrir tous les cas limites via tests unitaires JUnit4 (`FsrsSchedulerTest.kt`).
+- [x] **T2.2 — Moteur de Combo & XP :** Implémenter `GamificationEngine.kt` (multiplicateur de combo sur série sans `Again`, bonus de rapidité sous 5 secondes, malus/reset propre sur échec) et ses tests unitaires (`GamificationEngineTest.kt`).
 
 ## Phase 3 — Couche Data Offline-First & Delta Sync (Android Room + Ktor)
 - [ ] **T3.1 — Base locale Room & DAOs :** Créer les entités Room (`DeckEntity`, `CardEntity`, `UserCardStateEntity`, `ReviewLogEntity` avec flag `isSynced`) et leurs DAOs (requête des cartes dues, file d'attente des logs non synchronisés). Tester avec Robolectric (`LocalDatabaseTest.kt`).
