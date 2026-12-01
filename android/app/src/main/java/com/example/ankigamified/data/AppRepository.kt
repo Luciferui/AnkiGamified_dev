@@ -12,6 +12,8 @@ import com.example.ankigamified.data.local.DeckLocalStats
 import com.example.ankigamified.data.local.ReviewLogEntity
 import com.example.ankigamified.data.local.SyncStatus
 import com.example.ankigamified.data.local.UserCardStateEntity
+import com.example.ankigamified.data.local.PendingCardMutationEntity
+import com.example.ankigamified.data.remote.LeaderboardEntry
 import com.example.ankigamified.data.remote.AuthSessionDto
 import com.example.ankigamified.data.remote.CardFlagRequest
 import com.example.ankigamified.data.remote.CardDto
@@ -25,6 +27,12 @@ import com.example.ankigamified.data.sync.DeltaSyncRepository
 import com.example.ankigamified.domain.fsrs.CardReviewState
 import com.example.ankigamified.domain.fsrs.MemoryState
 import com.example.ankigamified.domain.fsrs.ScheduledReview
+import com.ankigamified.parser.AnkiPackageParser
+import com.ankigamified.parser.AnkiCardType
+import com.ankigamified.parser.AnkiParseStage
+import com.ankigamified.parser.toJson
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -57,11 +65,22 @@ data class CreatedCardInput(
     val mediaUris: List<Uri>,
 )
 
+enum class ApkgImportStage { EXTRACTING, DEDUPLICATING_MEDIA, INSERTING_ROOM, SYNCING, COMPLETED }
+data class ApkgImportProgress(val stage: ApkgImportStage, val current: Int = 0, val total: Int = 0)
+data class ApkgImportResult(val deckId: String, val importedCards: Int, val skippedDuplicates: Int, val synced: Boolean)
+
+interface LeaderboardDataSource {
+    suspend fun loadLeaderboard(deckId: String): List<LeaderboardEntry>
+    suspend fun loadMostDifficultCards(deckId: String): List<CardEntity>
+}
+
 class AppRepository(
     private val context: Context,
     val database: AppDatabase,
     private val remote: SupabaseRemoteDataSource,
-) {
+    private val scheduleSyncWork: Boolean = true,
+    private val ankiParser: AnkiPackageParser = AnkiPackageParser(),
+) : LeaderboardDataSource {
     private val preferences = context.getSharedPreferences("supabase-session", Context.MODE_PRIVATE)
 
     fun session(): AppSession? {
@@ -164,7 +183,7 @@ class AppRepository(
 
     suspend fun createSync(): DeltaSyncRepository {
         val userId = session()?.userId ?: error("Session absente")
-        return DeltaSyncRepository(context, database, remote, userId)
+        return DeltaSyncRepository(context, database, remote, userId, scheduleSyncWork)
     }
 
     suspend fun reviewQueue(userId: String, deckId: String) = database.userCardStateDao().dueQueue(userId, deckId, System.currentTimeMillis())
@@ -249,6 +268,83 @@ class AppRepository(
     suspend fun cacheMedia(fileName: String) = remote.downloadMedia(fileName, File(context.cacheDir, "card-media"))
 
     suspend fun syncDeck(deckId: String) = createSync().syncDeck(deckId)
+
+    override suspend fun loadLeaderboard(deckId: String): List<LeaderboardEntry> = remote.leaderboard(deckId)
+
+    override suspend fun loadMostDifficultCards(deckId: String): List<CardEntity> = database.cardDao().mostDifficult(deckId, 5)
+
+    suspend fun importApkg(
+        file: File,
+        deckId: String,
+        userId: String,
+        onProgress: (ApkgImportProgress) -> Unit,
+    ): ApkgImportResult {
+        onProgress(ApkgImportProgress(ApkgImportStage.EXTRACTING))
+        val parsed = withContext(Dispatchers.IO) {
+            ankiParser.parse(file) { parseProgress ->
+                val stage = when (parseProgress.stage) {
+                    AnkiParseStage.EXTRACTING -> ApkgImportStage.EXTRACTING
+                    AnkiParseStage.DEDUPLICATING_MEDIA -> ApkgImportStage.DEDUPLICATING_MEDIA
+                }
+                onProgress(ApkgImportProgress(stage, parseProgress.current, parseProgress.total))
+            }
+        }
+        parsed.use { packageData ->
+            require(packageData.cards.isNotEmpty()) { "Aucune carte n'a été trouvée dans ce paquet Anki" }
+            val sync = createSync()
+            val guids = packageData.cards.map { card ->
+                if (card.type == AnkiCardType.CLOZE) "${card.noteGuid}#c${card.front.cloze?.number ?: 1}" else card.noteGuid
+            }.distinct()
+            val existing = database.cardDao().existingAnkiGuids(deckId, guids).toSet()
+            val newCards = packageData.cards.filter { card ->
+                val guid = if (card.type == AnkiCardType.CLOZE) "${card.noteGuid}#c${card.front.cloze?.number ?: 1}" else card.noteGuid
+                guid !in existing
+            }
+            val referencedMedia = newCards.flatMap { it.front.media + it.back.media }.toSet()
+            packageData.media.filter { it.reference in referencedMedia }.forEach { media ->
+                withContext(Dispatchers.IO) { sync.registerLocalMedia(media.path.toFile(), mimeTypeFor(media.extension)) }
+            }
+            onProgress(ApkgImportProgress(ApkgImportStage.INSERTING_ROOM, 0, newCards.size))
+            val now = System.currentTimeMillis()
+            val payloads = newCards.map { parsedCard ->
+                val guid = if (parsedCard.type == AnkiCardType.CLOZE) "${parsedCard.noteGuid}#c${parsedCard.front.cloze?.number ?: 1}" else parsedCard.noteGuid
+                val cardId = UUID.randomUUID().toString()
+                val card = CardEntity(
+                    id = cardId, deckId = deckId, authorId = userId, ankiNoteGuid = guid,
+                    cardType = if (parsedCard.type == AnkiCardType.CLOZE) "cloze" else "basic",
+                    frontJson = parsedCard.front.toJson(), backJson = parsedCard.back.toJson(),
+                    tagsJson = kotlinx.serialization.json.Json.encodeToString(parsedCard.tags),
+                    globalDifficulty = 5.0, createdAt = now, updatedAt = now,
+                )
+                val payload = buildJsonObject {
+                    put("id", cardId); put("deck_id", deckId); put("author_id", userId); put("anki_note_guid", guid)
+                    put("card_type", card.cardType)
+                    put("front_json", kotlinx.serialization.json.Json.parseToJsonElement(card.frontJson))
+                    put("back_json", kotlinx.serialization.json.Json.parseToJsonElement(card.backJson))
+                    putJsonArray("tags") { parsedCard.tags.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+                }.toString()
+                card to payload
+            }
+            val states = payloads.map { (card, _) -> UserCardStateEntity(userId, card.id, deckId, dueAt = now, updatedAt = now, difficulty = card.globalDifficulty) }
+            sync.recordCardMutations(payloads, states)
+            onProgress(ApkgImportProgress(ApkgImportStage.INSERTING_ROOM, newCards.size, newCards.size))
+            onProgress(ApkgImportProgress(ApkgImportStage.SYNCING))
+            val synced = runCatching { sync.syncDeck(deckId) }.isSuccess
+            onProgress(ApkgImportProgress(ApkgImportStage.COMPLETED, newCards.size, packageData.cards.size))
+            return ApkgImportResult(deckId, newCards.size, packageData.cards.size - newCards.size, synced)
+        }
+    }
+
+    private fun mimeTypeFor(extension: String) = when (extension.lowercase()) {
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "gif" -> "image/gif"
+        "webp" -> "image/webp"
+        "mp3" -> "audio/mpeg"
+        "wav" -> "audio/wav"
+        "ogg", "opus" -> "audio/ogg"
+        else -> "application/octet-stream"
+    }
 
     private fun DeckDto.toEntity() = DeckEntity(
         id, title, description, ownerId, inviteCode, isPublic, createdAt.toMillis(), updatedAt.toMillis(),

@@ -4,6 +4,8 @@ import java.io.Closeable
 import java.nio.file.Path
 
 enum class AnkiCardType { BASIC, CLOZE }
+enum class AnkiParseStage { EXTRACTING, DEDUPLICATING_MEDIA }
+data class AnkiParseProgress(val stage: AnkiParseStage, val current: Int = 0, val total: Int = 0)
 
 data class ClozeDetails(
     val number: Int,

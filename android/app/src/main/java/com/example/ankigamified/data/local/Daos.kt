@@ -30,6 +30,10 @@ interface CardDao {
     @Query("SELECT COUNT(*) FROM cards WHERE deck_id = :deckId AND status = 'flagged'") suspend fun flaggedCount(deckId: String): Int
     @Query("SELECT * FROM cards WHERE deck_id = :deckId AND status = 'flagged' ORDER BY updated_at DESC") suspend fun flagged(deckId: String): List<CardEntity>
     @Query("SELECT COUNT(*) FROM cards WHERE deck_id = :deckId") suspend fun count(deckId: String): Int
+    @Query("SELECT * FROM cards WHERE deck_id = :deckId AND status = 'active' ORDER BY global_difficulty DESC, total_reviews DESC LIMIT :limit")
+    suspend fun mostDifficult(deckId: String, limit: Int = 5): List<CardEntity>
+    @Query("SELECT anki_note_guid FROM cards WHERE deck_id = :deckId AND anki_note_guid IN (:guids)")
+    suspend fun existingAnkiGuids(deckId: String, guids: List<String>): List<String>
 }
 
 @Dao
@@ -66,6 +70,7 @@ interface ReviewLogDao {
 @Dao
 interface PendingCardMutationDao {
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insert(mutation: PendingCardMutationEntity)
+    @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertAll(mutations: List<PendingCardMutationEntity>)
     @Query("SELECT * FROM pending_card_mutations WHERE deck_id = :deckId AND sync_status = 'PENDING_PUSH' ORDER BY created_at ASC") suspend fun pending(deckId: String): List<PendingCardMutationEntity>
     @Query("UPDATE pending_card_mutations SET sync_status = 'SYNCED' WHERE id IN (:ids)") suspend fun markSynced(ids: List<String>)
     @Query("SELECT COUNT(*) FROM pending_card_mutations WHERE deck_id = :deckId AND sync_status = 'PENDING_PUSH'") suspend fun pendingCount(deckId: String): Int

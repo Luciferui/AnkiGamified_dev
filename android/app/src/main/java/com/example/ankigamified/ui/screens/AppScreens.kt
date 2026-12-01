@@ -36,10 +36,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
@@ -60,10 +63,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -92,6 +95,8 @@ import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.ui.window.Dialog
 import com.example.ankigamified.data.DeckSummary
+import com.example.ankigamified.data.local.CardEntity
+import com.example.ankigamified.data.remote.LeaderboardEntry
 import com.example.ankigamified.domain.fsrs.ReviewRating
 import com.example.ankigamified.ui.viewmodel.AppRoute
 import com.example.ankigamified.ui.viewmodel.CardEditorUiEvent
@@ -102,6 +107,15 @@ import com.example.ankigamified.ui.viewmodel.DecksUiState
 import com.example.ankigamified.ui.viewmodel.ReviewCardUi
 import com.example.ankigamified.ui.viewmodel.ReviewUiEvent
 import com.example.ankigamified.ui.viewmodel.ReviewUiState
+import com.example.ankigamified.ui.viewmodel.LeaderboardMetric
+import com.example.ankigamified.ui.viewmodel.LeaderboardUiEvent
+import com.example.ankigamified.ui.viewmodel.LeaderboardUiState
+import com.example.ankigamified.ui.viewmodel.ApkgImportUiEvent
+import com.example.ankigamified.ui.viewmodel.ApkgImportUiState
+import com.example.ankigamified.data.ApkgImportStage
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -137,6 +151,8 @@ fun DecksScreen(
     onEvent: (DecksUiEvent) -> Unit,
     onStart: (String) -> Unit,
     onAddCard: (String) -> Unit,
+    onLeaderboard: (String) -> Unit,
+    onImport: (String) -> Unit,
 ) {
     val deckId = state.selectedDeckId
     Scaffold { padding ->
@@ -168,7 +184,7 @@ fun DecksScreen(
             } else {
                 val summary = state.decks.firstOrNull { it.deck.id == deckId }
                 if (summary != null) {
-                    DeckDetail(summary, state, onEvent, { onStart(deckId) }, { onAddCard(deckId) })
+                    DeckDetail(summary, state, onEvent, { onStart(deckId) }, { onAddCard(deckId) }, { onLeaderboard(deckId) }, { onImport(deckId) })
                 } else Text("Chargement du paquet…")
             }
         }
@@ -201,7 +217,7 @@ private fun DeckTile(summary: DeckSummary, state: DecksUiState, onEvent: (DecksU
 }
 
 @Composable
-private fun DeckDetail(summary: DeckSummary, state: DecksUiState, onEvent: (DecksUiEvent) -> Unit, start: () -> Unit, add: () -> Unit) {
+private fun DeckDetail(summary: DeckSummary, state: DecksUiState, onEvent: (DecksUiEvent) -> Unit, start: () -> Unit, add: () -> Unit, leaderboard: () -> Unit, import: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -213,6 +229,8 @@ private fun DeckDetail(summary: DeckSummary, state: DecksUiState, onEvent: (Deck
         }
         Button(onClick = start, modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("Réviser · ${summary.dueCount} cartes") }
         OutlinedButton(onClick = add, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("+ Ajouter une carte") }
+        OutlinedButton(onClick = leaderboard, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("🏆 Classement du groupe") }
+        OutlinedButton(onClick = import, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Importer un fichier .apkg") }
         OutlinedButton(onClick = { onEvent(DecksUiEvent.SyncDeck(summary.deck.id)) }, enabled = state.syncingDeckId != summary.deck.id, modifier = Modifier.fillMaxWidth()) { Text(if (state.syncingDeckId == summary.deck.id) "Synchronisation…" else "Synchroniser maintenant") }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         state.notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
@@ -486,6 +504,168 @@ private fun tierColor(progress: Float) = when {
     progress >= .35f -> Color(0xFF90A4AE)
     progress >= .10f -> Color(0xFFBF7A35)
     else -> Color.Gray
+}
+
+@Composable
+fun LeaderboardScreen(state: LeaderboardUiState, onEvent: (LeaderboardUiEvent) -> Unit, onBack: () -> Unit) {
+    val ranked = state.rankedEntries
+    Scaffold { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onBack) { Text("‹ Retour") }
+                    Text("Classement du groupe", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    LeaderboardMetric.entries.forEach { metric ->
+                        if (state.metric == metric) Button(onClick = { onEvent(LeaderboardUiEvent.SelectMetric(metric)) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) { Text(metric.title, maxLines = 1) }
+                        else OutlinedButton(onClick = { onEvent(LeaderboardUiEvent.SelectMetric(metric)) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) { Text(metric.title, maxLines = 1) }
+                    }
+                }
+                Text(metricDescription(state.metric), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 5.dp))
+            }
+            if (state.loading) item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+            state.error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
+            if (!state.loading && ranked.isEmpty() && state.error == null) item { Text("Pas encore de statistiques pour ce paquet.") }
+            if (ranked.isNotEmpty()) item {
+                Text("Podium", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val podium = listOf(1 to ranked.getOrNull(1), 0 to ranked.getOrNull(0), 2 to ranked.getOrNull(2))
+                    podium.forEach { (rank, member) ->
+                        if (member == null) Spacer(Modifier.weight(1f)) else Card(
+                            modifier = Modifier.weight(1f).height((if (rank == 0) 150 else 126).dp),
+                            colors = CardDefaults.cardColors(containerColor = if (rank == 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh),
+                        ) {
+                            Column(Modifier.fillMaxSize().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                Text(listOf("🥇", "🥈", "🥉")[rank], fontSize = 25.sp)
+                                Text(member.username, maxLines = 1, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(metricValue(member, state.metric), style = MaterialTheme.typography.bodySmall)
+                                if (state.metric == LeaderboardMetric.MATURE_RETENTION) {
+                                    LinearProgressIndicator(progress = { (member.matureRetentionRate ?: 0.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp).height(5.dp).clip(CircleShape))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (ranked.size > 3) item { Text("Membres", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+            itemsIndexed(ranked.drop(3), key = { _, member -> member.userId }) { index, member ->
+                val rank = index + 4
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("$rank. ${member.username}", fontWeight = FontWeight.SemiBold)
+                            Text(metricValue(member, state.metric), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        }
+                        if (state.metric == LeaderboardMetric.MATURE_RETENTION) {
+                            LinearProgressIndicator(progress = { (member.matureRetentionRate ?: 0.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape))
+                            Text("${((member.matureRetentionRate ?: 0.0) * 100).roundToInt()} % · ${member.masteredCardsCount} cartes maîtrisées", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+            item {
+                Text("Cartes les plus difficiles du groupe", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                if (state.difficultCards.isEmpty()) Text("Aucune difficulté mesurée pour le moment.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            itemsIndexed(state.difficultCards.take(5), key = { _, card -> card.id }) { index, card -> DifficultCardRow(index + 1, card) }
+        }
+    }
+}
+
+@Composable
+private fun DifficultCardRow(rank: Int, card: CardEntity) {
+    val question = remember(card.frontJson) {
+        runCatching { kotlinx.serialization.json.Json.parseToJsonElement(card.frontJson).jsonObject["text"]?.jsonPrimitive?.content }.getOrNull()
+            ?: card.frontJson
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("$rank. ${question.take(100)}", maxLines = 2, fontWeight = FontWeight.Medium)
+                Text("${card.totalReviews} révisions · difficulté collective", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text("D ${"%.1f".format(card.globalDifficulty)}", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+private fun metricDescription(metric: LeaderboardMetric) = when (metric) {
+    LeaderboardMetric.WEIGHTED_MASTERY -> "Points de maîtrise pondérés par la rétention mature et la difficulté des cartes."
+    LeaderboardMetric.MATURE_RETENTION -> "Réussite des cartes matures, étudiées depuis plus de 21 jours."
+    LeaderboardMetric.VELOCITY -> "Temps médian de réponse par carte; le plus rapide apparaît en premier."
+    LeaderboardMetric.REGULARITY -> "Série actuelle, puis meilleur streak personnel sur ce paquet."
+    LeaderboardMetric.CONTRIBUTIONS -> "Cartes du paquet commun adoptées par les autres membres."
+}
+
+private fun metricValue(member: LeaderboardEntry, metric: LeaderboardMetric) = when (metric) {
+    LeaderboardMetric.WEIGHTED_MASTERY -> "${"%.1f".format(member.weightedMasteryScore)} pts"
+    LeaderboardMetric.MATURE_RETENTION -> "${((member.matureRetentionRate ?: 0.0) * 100).roundToInt()} %"
+    LeaderboardMetric.VELOCITY -> "${"%.1f".format(member.medianResponseMs / 1000.0)} s"
+    LeaderboardMetric.REGULARITY -> "🔥 ${member.currentStreak} · record ${member.longestStreak} j"
+    LeaderboardMetric.CONTRIBUTIONS -> "${member.contributionScore} cartes"
+}
+
+@Composable
+fun ApkgImportScreen(
+    state: ApkgImportUiState,
+    decks: List<DeckSummary>,
+    onEvent: (ApkgImportUiEvent) -> Unit,
+    onBack: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { onEvent(ApkgImportUiEvent.SelectFile(it)) } }
+    Scaffold { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onBack, enabled = !state.running) { Text("‹ Retour") }
+                Text("Importer un fichier .apkg", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            }
+            Text("Le paquet est extrait sur l'appareil, les médias sont dédupliqués par SHA-256 et les cartes restent disponibles hors ligne.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Nouveau paquet partagé")
+                androidx.compose.material3.Switch(state.createSharedDeck, onCheckedChange = { onEvent(ApkgImportUiEvent.CreateSharedDeck(it)) }, enabled = !state.running)
+            }
+            if (state.createSharedDeck) {
+                OutlinedTextField(state.newDeckTitle, { onEvent(ApkgImportUiEvent.NewDeckTitleChanged(it)) }, label = { Text("Nom du nouveau paquet") }, singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !state.running)
+            } else {
+                Box {
+                    val selected = decks.firstOrNull { it.deck.id == state.selectedDeckId }
+                    OutlinedButton(onClick = { menuOpen = true }, enabled = !state.running, modifier = Modifier.fillMaxWidth()) { Text(selected?.deck?.title ?: "Choisir le paquet de destination") }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        decks.forEach { deck -> DropdownMenuItem(text = { Text(deck.deck.title) }, onClick = { onEvent(ApkgImportUiEvent.SelectDeck(deck.deck.id)); menuOpen = false }) }
+                    }
+                }
+            }
+            state.selectedFileName?.let { Text("Fichier : $it", style = MaterialTheme.typography.bodyMedium) }
+            state.progress?.let { progress ->
+                Text(importStageLabel(progress.stage), fontWeight = FontWeight.SemiBold)
+                if (progress.total > 0) {
+                    LinearProgressIndicator(progress = { progress.current.toFloat() / progress.total }, modifier = Modifier.fillMaxWidth())
+                    Text("${progress.current} / ${progress.total}", style = MaterialTheme.typography.bodySmall)
+                } else CircularProgressIndicator()
+            }
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            state.result?.let { result ->
+                Text("${result.importedCards} cartes importées · ${result.skippedDuplicates} doublons ignorés", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                Text(if (result.synced) "Synchronisation terminée." else "Import enregistré localement; synchronisation mise en attente du réseau.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !state.running && (state.createSharedDeck && state.newDeckTitle.isNotBlank() || !state.createSharedDeck && state.selectedDeckId != null), modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                Text(if (state.running) "Import en cours…" else if (state.result != null) "Importer un autre fichier" else "Choisir un fichier .apkg")
+            }
+        }
+    }
+}
+
+private fun importStageLabel(stage: ApkgImportStage) = when (stage) {
+    ApkgImportStage.EXTRACTING -> "1/4 · Extraction des cartes et médias"
+    ApkgImportStage.DEDUPLICATING_MEDIA -> "2/4 · Déduplication des médias SHA-256"
+    ApkgImportStage.INSERTING_ROOM -> "3/4 · Enregistrement dans la base locale"
+    ApkgImportStage.SYNCING -> "4/4 · Synchronisation avec Supabase"
+    ApkgImportStage.COMPLETED -> "Import terminé"
 }
 
 private val clozeRegex = Regex("\\{\\{c\\d+::(.*?)(?:::(.*?))?}}", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))

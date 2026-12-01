@@ -1,6 +1,7 @@
 package com.ankigamified.parser
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.SQLiteDriver
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -17,9 +18,10 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.ZipFile
 
-class AnkiPackageParser {
-    fun parse(apkg: File): AnkiPackage {
+class AnkiPackageParser(private val sqliteDriver: SQLiteDriver = BundledSQLiteDriver()) {
+    fun parse(apkg: File, onProgress: (AnkiParseProgress) -> Unit = {}): AnkiPackage {
         require(apkg.isFile) { "Anki package does not exist: $apkg" }
+        onProgress(AnkiParseProgress(AnkiParseStage.EXTRACTING, 0, 1))
         val temp = Files.createTempDirectory("anki-import-")
         try {
             ZipFile(apkg).use { zip ->
@@ -32,9 +34,9 @@ class AnkiPackageParser {
                     decoded.use { input -> Files.copy(input, collectionFile) }
                 }
 
-                val mediaByName = extractMedia(zip, temp)
+                val mediaByName = extractMedia(zip, temp, onProgress)
                 val mediaByReference = mediaByName.values.associateBy { it.fileName }
-                val database = BundledSQLiteDriver().open(collectionFile.toAbsolutePath().toString())
+                val database = sqliteDriver.open(collectionFile.toAbsolutePath().toString())
                 val cards = try {
                     readCards(database, mediaByReference)
                 } finally {
@@ -48,15 +50,16 @@ class AnkiPackageParser {
         }
     }
 
-    private fun extractMedia(zip: ZipFile, temp: Path): Map<String, ExtractedMedia> {
+    private fun extractMedia(zip: ZipFile, temp: Path, onProgress: (AnkiParseProgress) -> Unit): Map<String, ExtractedMedia> {
         val mediaEntry = zip.getEntry("media") ?: return emptyMap()
         val mapping = zip.getInputStream(mediaEntry).bufferedReader(Charsets.UTF_8).use { reader ->
             Json.parseToJsonElement(reader.readText()).jsonObject.mapValues { it.value.jsonPrimitive.content }
         }
         val result = linkedMapOf<String, ExtractedMedia>()
-        mapping.toSortedMap(compareBy { it.toLongOrNull() ?: Long.MAX_VALUE }).forEach { (number, originalName) ->
+        onProgress(AnkiParseProgress(AnkiParseStage.DEDUPLICATING_MEDIA, 0, mapping.size))
+        mapping.toSortedMap(compareBy { it.toLongOrNull() ?: Long.MAX_VALUE }).entries.forEachIndexed { index, (number, originalName) ->
             val name = originalName.substringAfterLast('/').substringAfterLast('\\')
-            val entry = zip.getEntry(number) ?: return@forEach
+            val entry = zip.getEntry(number) ?: return@forEachIndexed
             val bytes = zip.getInputStream(entry).use(InputStream::readBytes)
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
             val ext = name.substringAfterLast('.', "bin").lowercase(Locale.ROOT).takeIf { it.matches(Regex("[a-z0-9]{1,10}")) } ?: "bin"
@@ -65,6 +68,7 @@ class AnkiPackageParser {
             Files.createDirectories(output.parent)
             if (!Files.exists(output)) Files.write(output, bytes)
             result[name] = ExtractedMedia(digest, name, ext, output)
+            onProgress(AnkiParseProgress(AnkiParseStage.DEDUPLICATING_MEDIA, index + 1, mapping.size))
         }
         return result
     }

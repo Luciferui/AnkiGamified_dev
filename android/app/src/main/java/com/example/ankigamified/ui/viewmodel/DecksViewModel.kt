@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class AppRoute { DECKS, REVIEW, EDITOR }
+enum class AppRoute { DECKS, REVIEW, EDITOR, LEADERBOARD, APKG_IMPORT }
 enum class DeckDialog { CREATE, JOIN }
 
 data class DecksUiState(
@@ -47,6 +47,8 @@ sealed interface DecksUiEvent {
     data class OpenDeck(val deckId: String) : DecksUiEvent
     data object StartReview : DecksUiEvent
     data object OpenEditor : DecksUiEvent
+    data object OpenLeaderboard : DecksUiEvent
+    data object OpenApkgImport : DecksUiEvent
     data object BackToDecks : DecksUiEvent
     data class ShowDialog(val value: DeckDialog?) : DecksUiEvent
     data class CreateDeck(val title: String, val description: String) : DecksUiEvent
@@ -73,6 +75,8 @@ class DecksViewModel(private val app: Application, private val repository: AppRe
             is DecksUiEvent.OpenDeck -> mutableState.update { it.copy(selectedDeckId = event.deckId, route = AppRoute.DECKS, error = null) }
             DecksUiEvent.StartReview -> mutableState.update { it.copy(route = AppRoute.REVIEW) }
             DecksUiEvent.OpenEditor -> mutableState.update { it.copy(route = AppRoute.EDITOR) }
+            DecksUiEvent.OpenLeaderboard -> mutableState.update { it.copy(route = AppRoute.LEADERBOARD) }
+            DecksUiEvent.OpenApkgImport -> mutableState.update { it.copy(route = AppRoute.APKG_IMPORT) }
             DecksUiEvent.BackToDecks -> mutableState.update { it.copy(route = AppRoute.DECKS, dialog = null) }
             is DecksUiEvent.ShowDialog -> mutableState.update { it.copy(dialog = event.value, error = null) }
             is DecksUiEvent.CreateDeck -> viewModelScope.launch { runAction { repository.createDeck(event.title, event.description, requireUser()); refresh(); mutableState.update { it.copy(dialog = null, notice = "Paquet créé") } } }

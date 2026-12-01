@@ -36,6 +36,7 @@ class DeltaSyncRepository(
     private val database: AppDatabase,
     private val remote: SupabaseRemoteDataSource,
     private val userId: String,
+    private val scheduleWork: Boolean = true,
 ) {
     suspend fun recordReview(log: ReviewLogEntity, state: UserCardStateEntity) {
         require(log.syncStatus == SyncStatus.PENDING_PUSH)
@@ -43,20 +44,26 @@ class DeltaSyncRepository(
             database.reviewLogDao().insert(log)
             database.userCardStateDao().upsert(state)
         }
-        enqueue(context)
+        if (scheduleWork) enqueue(context)
     }
 
     suspend fun recordCardMutation(card: CardEntity, payloadJson: String) {
+        recordCardMutations(listOf(card to payloadJson), emptyList())
+    }
+
+    suspend fun recordCardMutations(cards: List<Pair<CardEntity, String>>, states: List<UserCardStateEntity>) {
+        if (cards.isEmpty()) return
         database.withTransaction {
-            database.cardDao().upsert(card)
-            database.pendingCardMutationDao().insert(
+            database.cardDao().upsertAll(cards.map { it.first })
+            database.userCardStateDao().upsertAll(states)
+            database.pendingCardMutationDao().insertAll(cards.map { (card, payloadJson) ->
                 PendingCardMutationEntity(
                     id = UUID.randomUUID().toString(), deckId = card.deckId, cardId = card.id,
                     payloadJson = payloadJson, createdAt = System.currentTimeMillis(),
-                ),
-            )
+                )
+            })
         }
-        enqueue(context)
+        if (scheduleWork) enqueue(context)
     }
 
     suspend fun localStats(userId: String, deckId: String): DeckLocalStats {
