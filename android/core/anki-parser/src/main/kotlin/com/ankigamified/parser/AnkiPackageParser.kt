@@ -10,6 +10,7 @@ import org.jsoup.nodes.Element
 import org.jsoup.safety.Safelist
 import com.github.luben.zstd.ZstdInputStream
 import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
@@ -52,8 +53,13 @@ class AnkiPackageParser(private val sqliteDriver: SQLiteDriver = BundledSQLiteDr
 
     private fun extractMedia(zip: ZipFile, temp: Path, onProgress: (AnkiParseProgress) -> Unit): Map<String, ExtractedMedia> {
         val mediaEntry = zip.getEntry("media") ?: return emptyMap()
-        val mapping = zip.getInputStream(mediaEntry).bufferedReader(Charsets.UTF_8).use { reader ->
-            Json.parseToJsonElement(reader.readText()).jsonObject.mapValues { it.value.jsonPrimitive.content }
+        val manifestBytes = zip.getInputStream(mediaEntry).use(InputStream::readBytes)
+        val manifestText = ByteArrayInputStream(manifestBytes).let { raw ->
+            val decoded = if (isZstandardFrame(manifestBytes)) ZstdInputStream(BufferedInputStream(raw)) else raw
+            decoded.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }
+        val mapping = if (manifestText.isBlank()) emptyMap() else {
+            Json.parseToJsonElement(manifestText).jsonObject.mapValues { it.value.jsonPrimitive.content }
         }
         val result = linkedMapOf<String, ExtractedMedia>()
         onProgress(AnkiParseProgress(AnkiParseStage.DEDUPLICATING_MEDIA, 0, mapping.size))
@@ -232,4 +238,8 @@ class AnkiPackageParser(private val sqliteDriver: SQLiteDriver = BundledSQLiteDr
         val CLOZE = Regex("\\{\\{c(\\d+)::(.*?)(?:::(.*?))?}}", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         val SOUND = Regex("\\[sound:([^]]+)]", RegexOption.IGNORE_CASE)
     }
+
+    private fun isZstandardFrame(bytes: ByteArray): Boolean =
+        bytes.size >= 4 && bytes[0] == 0x28.toByte() && bytes[1] == 0xB5.toByte() &&
+            bytes[2] == 0x2F.toByte() && bytes[3] == 0xFD.toByte()
 }

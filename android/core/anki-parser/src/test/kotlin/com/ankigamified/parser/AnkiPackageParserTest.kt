@@ -95,6 +95,17 @@ class AnkiPackageParserTest {
         }
     }
 
+    @Test
+    fun `reads a real package with a zstandard compressed empty media manifest`() {
+        val japaneseFixture = fixture.resolveSibling("Japonais.apkg")
+        assertTrue("Japonais.apkg fixture not found", japaneseFixture.isFile)
+
+        AnkiPackageParser().parse(japaneseFixture).use { deck ->
+            assertTrue(deck.cards.isNotEmpty())
+            assertTrue(deck.media.isEmpty())
+        }
+    }
+
     private fun createCompressedFixture(): File {
         val output = kotlin.io.path.createTempFile("anki-zstd-test-", ".apkg").toFile()
         ZipFile(fixture).use { input ->
