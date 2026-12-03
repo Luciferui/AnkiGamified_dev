@@ -30,6 +30,9 @@ data class ReviewCardUi(
     val frontText: String,
     val backText: String,
     val media: List<String>,
+    val typeAnswer: String?,
+    val frontCss: String? = null,
+    val backCss: String? = null,
     val globalDifficulty: Double,
     val memory: MemoryState,
     val lastReviewedAt: Long?,
@@ -104,6 +107,9 @@ class ReviewViewModel(private val repository: AppRepository) : ViewModel() {
                     ReviewCardUi(
                         id = row.cardId, frontHtml = front.html, backHtml = back.html,
                         frontText = front.text, backText = back.text, media = (front.media + back.media).distinct(),
+                        typeAnswer = front.typeAnswer ?: back.typeAnswer,
+                        frontCss = front.css,
+                        backCss = back.css ?: front.css,
                         globalDifficulty = row.globalDifficulty,
                         memory = MemoryState(
                             state = entity?.state?.let { runCatching { CardReviewState.valueOf(it.uppercase()) }.getOrNull() } ?: CardReviewState.NEW,
@@ -187,10 +193,18 @@ class ReviewViewModel(private val repository: AppRepository) : ViewModel() {
             text = obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             html = obj["html"]?.jsonPrimitive?.contentOrNull ?: obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             media = obj["media"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList(),
+            typeAnswer = obj["type_answer"]?.jsonPrimitive?.contentOrNull,
+            css = obj["css"]?.jsonPrimitive?.contentOrNull,
         )
     }
 
-    private data class Content(val text: String, val html: String, val media: List<String>)
+    private data class Content(
+        val text: String,
+        val html: String,
+        val media: List<String>,
+        val typeAnswer: String?,
+        val css: String?,
+    )
 
     class Factory(private val repository: AppRepository) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = ReviewViewModel(repository) as T

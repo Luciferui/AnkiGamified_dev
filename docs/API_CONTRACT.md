@@ -68,7 +68,9 @@ Envoie les révisions effectuées hors-ligne, met à jour les états FSRS et ré
       "front_json": {
         "text": "La capitale du Japon est {{c1::Tokyo}}.",
         "html": "La capitale du Japon est <b>{{c1::Tokyo}}</b>.",
-        "media": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.mp3"]
+        "media": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.mp3"],
+        "css": ".card { font-family: arial; text-align: center; }",
+        "type_answer": "Tokyo"
       },
       "back_json": {
         "text": "Tokyo (東京)",

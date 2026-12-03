@@ -344,9 +344,16 @@ fun ReviewScreen(state: ReviewUiState, onEvent: (ReviewUiEvent) -> Unit, onBack:
 @Composable
 private fun CardFace(card: ReviewCardUi, showingAnswer: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    var typedAnswer by remember(card.id) { mutableStateOf("") }
+    var zoomedImage by remember(card.id) { mutableStateOf<Bitmap?>(null) }
     val rotation by animateFloatAsState(if (showingAnswer) 180f else 0f, tween(430, easing = FastOutSlowInEasing), label = "cardFlip")
     val back = rotation > 90f
     val html = if (back) revealCloze(card.backHtml) else hideCloze(card.frontHtml)
+    val plainFallback = if (back) card.backText else card.frontText
+    val activeCss = if (back) (card.backCss ?: card.frontCss) else card.frontCss
+    val embeddedMedia = remember(html) { CardHtmlDocumentBuilder.embeddedMediaReferences(html) }
+    val extraMedia = remember(card.media, embeddedMedia) { card.media.filterNot { it in embeddedMedia } }
+
     Card(
         modifier = modifier.padding(bottom = 4.dp).graphicsLayer { rotationY = rotation; cameraDistance = 16 * density },
         shape = RoundedCornerShape(28.dp),
@@ -356,12 +363,63 @@ private fun CardFace(card: ReviewCardUi, showingAnswer: Boolean, modifier: Modif
         Column(Modifier.fillMaxSize().padding(22.dp).graphicsLayer { if (back) rotationY = 180f }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Text(if (back) "RÉPONSE" else "CARTE", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(14.dp))
-            RichCardText(html, Modifier.fillMaxWidth())
-            Spacer(Modifier.height(16.dp))
-            if (card.media.isNotEmpty()) MediaRow(card.media)
+            if (isRobolectricEnvironment()) {
+                RichCardText(html, Modifier.fillMaxWidth())
+            } else {
+                SandboxedCardWebView(
+                    rawHtml = html,
+                    plainTextFallback = plainFallback,
+                    customCss = activeCss,
+                    isBack = back,
+                    typeAnswerExpected = card.typeAnswer,
+                    typedAnswer = typedAnswer,
+                    onPlayAudio = { ref -> playLocalAudio(context, ref) },
+                    onZoomImage = { ref ->
+                        CardHtmlDocumentBuilder.resolveLocalMediaFile(context, ref)?.let { file ->
+                            zoomedImage = BitmapFactory.decodeFile(file.path)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
+            }
+            if (card.typeAnswer != null) {
+                Spacer(Modifier.height(14.dp))
+                if (!back) {
+                    OutlinedTextField(
+                        value = typedAnswer,
+                        onValueChange = { typedAnswer = it },
+                        label = { Text("Votre réponse en texte plein") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    val matches = normalizeTypedAnswer(typedAnswer).equals(normalizeTypedAnswer(card.typeAnswer), ignoreCase = true)
+                    Text(
+                        if (typedAnswer.isBlank()) "Réponse révélée" else if (matches) "Réponse exacte" else "Comparez avec la réponse",
+                        color = if (typedAnswer.isNotBlank() && matches) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+            if (extraMedia.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                MediaRow(extraMedia)
+            }
+        }
+    }
+    zoomedImage?.let { image ->
+        Dialog(onDismissRequest = { zoomedImage = null }) {
+            Image(
+                image.asImageBitmap(),
+                contentDescription = "Image agrandie",
+                modifier = Modifier.fillMaxWidth().clickable { zoomedImage = null },
+            )
         }
     }
 }
+
+private fun normalizeTypedAnswer(value: String): String =
+    java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC).trim().replace(Regex("\\s+"), " ")
 
 @Composable
 private fun RichCardText(html: String, modifier: Modifier = Modifier) {
@@ -370,19 +428,24 @@ private fun RichCardText(html: String, modifier: Modifier = Modifier) {
     Text(annotated, modifier = modifier, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
 }
 
-private fun Spanned.toAnnotated(): AnnotatedString = buildAnnotatedString {
-    append(toString())
-    getSpans(0, length, Any::class.java).forEach { span ->
-        val start = getSpanStart(span).coerceIn(0, length)
-        val end = getSpanEnd(span).coerceIn(start, length)
-        if (start == end) return@forEach
-        val style = when (span) {
-            is StyleSpan -> SpanStyle(fontWeight = if (span.style and Typeface.BOLD != 0) FontWeight.Bold else FontWeight.Normal, fontStyle = if (span.style and Typeface.ITALIC != 0) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal)
-            is UnderlineSpan -> SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
-            is ForegroundColorSpan -> SpanStyle(color = Color(span.foregroundColor))
-            else -> null
+private fun Spanned.toAnnotated(): AnnotatedString {
+    val spanned = this
+    val raw = spanned.toString()
+    val trimmedLength = raw.trimEnd('\n', '\r').length
+    return buildAnnotatedString {
+        append(raw.substring(0, trimmedLength))
+        spanned.getSpans(0, trimmedLength, Any::class.java).forEach { span ->
+            val start = spanned.getSpanStart(span).coerceIn(0, trimmedLength)
+            val end = spanned.getSpanEnd(span).coerceIn(start, trimmedLength)
+            if (start == end) return@forEach
+            val style = when (span) {
+                is StyleSpan -> SpanStyle(fontWeight = if (span.style and Typeface.BOLD != 0) FontWeight.Bold else FontWeight.Normal, fontStyle = if (span.style and Typeface.ITALIC != 0) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal)
+                is UnderlineSpan -> SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+                is ForegroundColorSpan -> SpanStyle(color = Color(span.foregroundColor))
+                else -> null
+            }
+            if (style != null) addStyle(style, start, end)
         }
-        if (style != null) addStyle(style, start, end)
     }
 }
 
@@ -691,6 +754,6 @@ private fun importStageLabel(stage: ApkgImportStage) = when (stage) {
     ApkgImportStage.COMPLETED -> "Import terminé"
 }
 
-private val clozeRegex = Regex("\\{\\{c\\d+::(.*?)(?:::(.*?))?}}", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+private val clozeRegex = Regex("\\{\\{c\\d+::(.*?)(?:::(.*?))?\\}\\}", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 private fun hideCloze(value: String) = clozeRegex.replace(value) { "[…]" }
 private fun revealCloze(value: String) = clozeRegex.replace(value) { it.groupValues[1] }

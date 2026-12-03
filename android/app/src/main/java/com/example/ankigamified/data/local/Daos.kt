@@ -35,6 +35,8 @@ interface CardDao {
     suspend fun mostDifficult(deckId: String, limit: Int = 5): List<CardEntity>
     @Query("SELECT anki_note_guid FROM cards WHERE deck_id = :deckId AND anki_note_guid IN (:guids)")
     suspend fun existingAnkiGuids(deckId: String, guids: List<String>): List<String>
+    @Query("SELECT * FROM cards WHERE deck_id = :deckId AND anki_note_guid IS NOT NULL")
+    suspend fun existingAnkiCards(deckId: String): List<CardEntity>
 }
 
 @Dao
@@ -61,7 +63,7 @@ interface UserCardStateDao {
     @Query("SELECT COUNT(*) FROM cards c JOIN user_card_states u ON u.card_id = c.id AND u.user_id = :userId WHERE c.deck_id = :deckId AND c.status = 'active' AND u.reps > 0") suspend fun reviewedCount(userId: String, deckId: String): Int
     @Query("""SELECT COUNT(*) FROM user_card_states WHERE user_id = :userId AND deck_id = :deckId
         AND reps > 0 AND stability > 0 AND last_reviewed_at IS NOT NULL
-        AND POWER(1.0 + (19.0 / 81.0) * (MAX(0.0, (:now - last_reviewed_at) / 86400000.0) / stability), -0.5) >= 0.90""")
+        AND MAX(0.0, (:now - last_reviewed_at) / 86400000.0) <= stability""")
     suspend fun masteredCount(userId: String, deckId: String, now: Long): Int
 }
 

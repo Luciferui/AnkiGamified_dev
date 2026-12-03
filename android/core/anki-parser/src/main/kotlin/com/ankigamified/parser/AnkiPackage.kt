@@ -18,6 +18,8 @@ data class CardContent(
     val html: String,
     val media: List<String>,
     val cloze: ClozeDetails? = null,
+    val typeAnswer: String? = null,
+    val css: String? = null,
 )
 
 data class AnkiCard(
@@ -26,7 +28,16 @@ data class AnkiCard(
     val front: CardContent,
     val back: CardContent,
     val tags: List<String>,
+    val cardOrdinal: Int = 0,
 )
+
+/** Stable identity for one generated Anki card, including reversed/template cards. */
+val AnkiCard.importGuid: String
+    get() = when {
+        type == AnkiCardType.CLOZE && front.cloze != null -> "$noteGuid#c${front.cloze.number}"
+        cardOrdinal > 0 -> "$noteGuid#card${cardOrdinal + 1}"
+        else -> noteGuid
+    }
 
 data class ExtractedMedia(
     val sha256: String,
@@ -58,6 +69,8 @@ fun CardContent.toJson(): String = buildString {
         it.hint?.let { hint -> append(",\"hint\":${jsonString(hint)}") }
         append('}')
     }
+    typeAnswer?.let { append(",\"type_answer\":${jsonString(it)}") }
+    css?.takeIf { it.isNotBlank() }?.let { append(",\"css\":${jsonString(it)}") }
     append('}')
 }
 

@@ -29,6 +29,7 @@ import com.example.ankigamified.domain.fsrs.MemoryState
 import com.example.ankigamified.domain.fsrs.ScheduledReview
 import com.ankigamified.parser.AnkiPackageParser
 import com.ankigamified.parser.AnkiCardType
+import com.ankigamified.parser.importGuid
 import com.ankigamified.parser.AnkiParseStage
 import com.ankigamified.parser.toJson
 import kotlinx.coroutines.Dispatchers
@@ -296,46 +297,72 @@ class AppRepository(
         parsed.use { packageData ->
             require(packageData.cards.isNotEmpty()) { "Aucune carte n'a été trouvée dans ce paquet Anki" }
             val sync = createSync()
-            val guids = packageData.cards.map { card ->
-                if (card.type == AnkiCardType.CLOZE) "${card.noteGuid}#c${card.front.cloze?.number ?: 1}" else card.noteGuid
-            }.distinct()
-            val existing = database.cardDao().existingAnkiGuids(deckId, guids).toSet()
-            val newCards = packageData.cards.filter { card ->
-                val guid = if (card.type == AnkiCardType.CLOZE) "${card.noteGuid}#c${card.front.cloze?.number ?: 1}" else card.noteGuid
-                guid !in existing
-            }
-            val referencedMedia = newCards.flatMap { it.front.media + it.back.media }.toSet()
-            packageData.media.filter { it.reference in referencedMedia }.forEach { media ->
-                withContext(Dispatchers.IO) { sync.registerLocalMedia(media.path.toFile(), mimeTypeFor(media.extension)) }
-            }
-            onProgress(ApkgImportProgress(ApkgImportStage.INSERTING_ROOM, 0, newCards.size))
+            val uniqueCards = packageData.cards.distinctBy { it.importGuid }
+            val existingByGuid = database.cardDao().existingAnkiCards(deckId).associateBy { it.ankiNoteGuid }
             val now = System.currentTimeMillis()
-            val payloads = newCards.map { parsedCard ->
-                val guid = if (parsedCard.type == AnkiCardType.CLOZE) "${parsedCard.noteGuid}#c${parsedCard.front.cloze?.number ?: 1}" else parsedCard.noteGuid
-                val cardId = UUID.randomUUID().toString()
+            val states = mutableListOf<UserCardStateEntity>()
+            val payloads = mutableListOf<Pair<CardEntity, String>>()
+            val referencedMedia = mutableSetOf<String>()
+
+            uniqueCards.forEach { parsedCard ->
+                val guid = parsedCard.importGuid
+                val newType = if (parsedCard.type == AnkiCardType.CLOZE) "cloze" else "basic"
+                val newFrontJson = parsedCard.front.toJson()
+                val newBackJson = parsedCard.back.toJson()
+                val newTagsJson = kotlinx.serialization.json.Json.encodeToString(parsedCard.tags)
+                val existing = existingByGuid[guid]
+                if (existing != null &&
+                    existing.cardType == newType &&
+                    existing.frontJson == newFrontJson &&
+                    existing.backJson == newBackJson &&
+                    existing.tagsJson == newTagsJson
+                ) {
+                    return@forEach
+                }
+                referencedMedia += parsedCard.front.media
+                referencedMedia += parsedCard.back.media
+                val cardId = existing?.id ?: UUID.randomUUID().toString()
                 val card = CardEntity(
-                    id = cardId, deckId = deckId, authorId = userId, ankiNoteGuid = guid,
-                    cardType = if (parsedCard.type == AnkiCardType.CLOZE) "cloze" else "basic",
-                    frontJson = parsedCard.front.toJson(), backJson = parsedCard.back.toJson(),
-                    tagsJson = kotlinx.serialization.json.Json.encodeToString(parsedCard.tags),
-                    globalDifficulty = 5.0, createdAt = now, updatedAt = now,
+                    id = cardId,
+                    deckId = deckId,
+                    authorId = existing?.authorId ?: userId,
+                    ankiNoteGuid = guid,
+                    cardType = newType,
+                    frontJson = newFrontJson,
+                    backJson = newBackJson,
+                    tagsJson = newTagsJson,
+                    globalDifficulty = existing?.globalDifficulty ?: 5.0,
+                    totalReviews = existing?.totalReviews ?: 0,
+                    difficultySum = existing?.difficultySum ?: 0.0,
+                    status = existing?.status ?: "active",
+                    flagCount = existing?.flagCount ?: 0,
+                    version = (existing?.version ?: 0) + 1,
+                    createdAt = existing?.createdAt ?: now,
+                    updatedAt = now,
                 )
                 val payload = buildJsonObject {
-                    put("id", cardId); put("deck_id", deckId); put("author_id", userId); put("anki_note_guid", guid)
+                    put("id", cardId); put("deck_id", deckId); put("author_id", card.authorId ?: userId); put("anki_note_guid", guid)
                     put("card_type", card.cardType)
                     put("front_json", kotlinx.serialization.json.Json.parseToJsonElement(card.frontJson))
                     put("back_json", kotlinx.serialization.json.Json.parseToJsonElement(card.backJson))
                     putJsonArray("tags") { parsedCard.tags.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
                 }.toString()
-                card to payload
+                payloads += card to payload
+                if (existing == null) {
+                    states += UserCardStateEntity(userId, card.id, deckId, dueAt = now, updatedAt = now, difficulty = card.globalDifficulty)
+                }
             }
-            val states = payloads.map { (card, _) -> UserCardStateEntity(userId, card.id, deckId, dueAt = now, updatedAt = now, difficulty = card.globalDifficulty) }
+
+            packageData.media.filter { it.reference in referencedMedia }.forEach { media ->
+                withContext(Dispatchers.IO) { sync.registerLocalMedia(media.path.toFile(), mimeTypeFor(media.extension)) }
+            }
+            onProgress(ApkgImportProgress(ApkgImportStage.INSERTING_ROOM, 0, payloads.size))
             sync.recordCardMutations(payloads, states)
-            onProgress(ApkgImportProgress(ApkgImportStage.INSERTING_ROOM, newCards.size, newCards.size))
+            onProgress(ApkgImportProgress(ApkgImportStage.INSERTING_ROOM, payloads.size, payloads.size))
             onProgress(ApkgImportProgress(ApkgImportStage.SYNCING))
             val synced = runCatching { sync.syncDeck(deckId) }.isSuccess
-            onProgress(ApkgImportProgress(ApkgImportStage.COMPLETED, newCards.size, packageData.cards.size))
-            return ApkgImportResult(deckId, newCards.size, packageData.cards.size - newCards.size, synced)
+            onProgress(ApkgImportProgress(ApkgImportStage.COMPLETED, payloads.size, uniqueCards.size))
+            return ApkgImportResult(deckId, payloads.size, uniqueCards.size - payloads.size, synced)
         }
     }
 

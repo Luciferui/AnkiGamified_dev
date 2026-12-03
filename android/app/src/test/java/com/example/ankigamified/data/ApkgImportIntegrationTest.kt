@@ -75,4 +75,41 @@ class ApkgImportIntegrationTest {
         assertTrue(database.pendingCardMutationDao().pending("deck-import").isEmpty())
         http.close()
     }
+
+    @Test fun modernJapanesePackageImportsItsRealCardsAndTypeAnswerTemplate() = runBlocking {
+        preferences.edit().putString("access_token", "jwt").putString("user_id", "importer").commit()
+        val http = HttpClient(MockEngine { request ->
+            when {
+                request.url.encodedPath.endsWith("/rpc/sync_delta") -> respond(
+                    """{"server_time":"${Instant.now()}" ,"cards":[],"user_card_states":[]}""",
+                    HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                request.method == HttpMethod.Head -> respond("", HttpStatusCode.NotFound)
+                else -> respond("", HttpStatusCode.Created)
+            }
+        }) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } }
+        val remote = SupabaseRemoteDataSource(SupabaseConfig("https://example.test", "anon") { "jwt" }, http)
+        val repository = AppRepository(context, database, remote, scheduleSyncWork = false, ankiParser = AnkiPackageParser())
+        val sample = sequenceOf(
+            File("../tests/fixtures/sample_deck.apkg"),
+            File("../../tests/fixtures/sample_deck.apkg"),
+            File("tests/fixtures/sample_deck.apkg"),
+        ).firstOrNull(File::isFile) ?: error("sample_deck.apkg fixture not found")
+        val japanese = sample.resolveSibling("Japonais.apkg")
+
+        val result = repository.importApkg(japanese, "deck-japonais", "importer") {}
+
+        assertEquals(178, result.importedCards)
+        assertEquals(178, database.cardDao().count("deck-japonais"))
+        assertTrue(result.synced)
+        assertTrue(database.pendingCardMutationDao().pending("deck-japonais").isEmpty())
+        val firstCard = database.cardDao().existingAnkiCards("deck-japonais").first()
+        assertTrue(firstCard.frontJson.contains("\"type_answer\":\"まいにち\""))
+        assertTrue(firstCard.frontJson.contains("\"css\":"))
+
+        val secondResult = repository.importApkg(japanese, "deck-japonais", "importer") {}
+        assertEquals(0, secondResult.importedCards)
+        assertEquals(178, secondResult.skippedDuplicates)
+        http.close()
+    }
 }
