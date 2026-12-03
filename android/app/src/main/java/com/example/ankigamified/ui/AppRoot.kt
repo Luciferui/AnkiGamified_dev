@@ -1,5 +1,6 @@
 package com.example.ankigamified.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -40,16 +41,36 @@ fun AnkiGamifiedApp(decksViewModel: DecksViewModel, reviewViewModel: ReviewViewM
             AppRoute.DECKS -> Unit
         }
     }
+    val canNavigateBack = decks.session != null &&
+        (decks.route != AppRoute.DECKS || decks.selectedDeckId != null) &&
+        !(decks.route == AppRoute.APKG_IMPORT && importState.running)
+    BackHandler(enabled = canNavigateBack) {
+        if (decks.route == AppRoute.REVIEW || decks.route == AppRoute.APKG_IMPORT) {
+            decksViewModel.refresh()
+        }
+        decksViewModel.onEvent(DecksUiEvent.BackToDecks)
+    }
     AnkiGamifiedTheme {
         when {
             decks.session == null -> AuthScreen(decks, decksViewModel::onEvent)
-            decks.route == AppRoute.REVIEW -> ReviewScreen(review, reviewViewModel::onEvent) { decksViewModel.onEvent(DecksUiEvent.BackToDecks) }
-            decks.route == AppRoute.EDITOR -> CardEditorScreen(editor, editorViewModel::onEvent) {
+            decks.route == AppRoute.REVIEW -> ReviewScreen(review, reviewViewModel::onEvent) {
                 decksViewModel.refresh()
                 decksViewModel.onEvent(DecksUiEvent.BackToDecks)
             }
+            decks.route == AppRoute.EDITOR -> CardEditorScreen(
+                state = editor,
+                onEvent = editorViewModel::onEvent,
+                onSaved = {
+                    decksViewModel.refresh()
+                    decksViewModel.onEvent(DecksUiEvent.BackToDecks)
+                },
+                onBack = { decksViewModel.onEvent(DecksUiEvent.BackToDecks) },
+            )
             decks.route == AppRoute.LEADERBOARD -> LeaderboardScreen(leaderboard, leaderboardViewModel::onEvent) { decksViewModel.onEvent(DecksUiEvent.BackToDecks) }
-            decks.route == AppRoute.APKG_IMPORT -> ApkgImportScreen(importState, decks.decks, importViewModel::onEvent) { decksViewModel.onEvent(DecksUiEvent.BackToDecks) }
+            decks.route == AppRoute.APKG_IMPORT -> ApkgImportScreen(importState, decks.decks, importViewModel::onEvent) {
+                decksViewModel.refresh()
+                decksViewModel.onEvent(DecksUiEvent.BackToDecks)
+            }
             else -> DecksScreen(
                 state = decks,
                 onEvent = decksViewModel::onEvent,

@@ -72,12 +72,18 @@ class DecksViewModel(private val app: Application, private val repository: AppRe
             DecksUiEvent.GoogleSignIn -> mutableState.update { it.copy(notice = repository.googleAuthUrl()) }
             DecksUiEvent.SignOut -> { repository.signOut(); mutableState.value = DecksUiState(online = online()) }
             is DecksUiEvent.GoogleCallback -> viewModelScope.launch { runAction { repository.acceptGoogleToken(event.accessToken); refresh() } }
-            is DecksUiEvent.OpenDeck -> mutableState.update { it.copy(selectedDeckId = event.deckId, route = AppRoute.DECKS, error = null) }
+            is DecksUiEvent.OpenDeck -> mutableState.update { it.copy(selectedDeckId = event.deckId, route = AppRoute.DECKS, error = null, notice = null) }
             DecksUiEvent.StartReview -> mutableState.update { it.copy(route = AppRoute.REVIEW) }
             DecksUiEvent.OpenEditor -> mutableState.update { it.copy(route = AppRoute.EDITOR) }
             DecksUiEvent.OpenLeaderboard -> mutableState.update { it.copy(route = AppRoute.LEADERBOARD) }
             DecksUiEvent.OpenApkgImport -> mutableState.update { it.copy(route = AppRoute.APKG_IMPORT) }
-            DecksUiEvent.BackToDecks -> mutableState.update { it.copy(route = AppRoute.DECKS, dialog = null) }
+            DecksUiEvent.BackToDecks -> mutableState.update {
+                if (it.route != AppRoute.DECKS) {
+                    it.copy(route = AppRoute.DECKS, dialog = null, error = null)
+                } else {
+                    it.copy(selectedDeckId = null, dialog = null, error = null, notice = null)
+                }
+            }
             is DecksUiEvent.ShowDialog -> mutableState.update { it.copy(dialog = event.value, error = null) }
             is DecksUiEvent.CreateDeck -> viewModelScope.launch { runAction { repository.createDeck(event.title, event.description, requireUser()); refresh(); mutableState.update { it.copy(dialog = null, notice = "Paquet créé") } } }
             is DecksUiEvent.JoinDeck -> viewModelScope.launch { runAction { repository.joinDeck(event.code, requireUser()); refresh(); mutableState.update { it.copy(dialog = null, notice = "Paquet rejoint") } } }
