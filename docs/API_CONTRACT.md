@@ -102,6 +102,61 @@ Envoie les révisions effectuées hors-ligne, met à jour les états FSRS et ré
 
 ## 3. Leaderboard & Statistiques par Paquet
 
+### `POST /rest/v1/rpc/get_global_leaderboard`
+
+Retourne tous les profils, y compris ceux sans révision. Le classement par défaut trie par `total_xp DESC`, puis `weighted_mastery_score DESC`. La maîtrise pondérée additionne la difficulté globale des cartes actives dont la rétention FSRS calculée est au moins 0,90 ; `mastered_cards_count` et `total_cards_reviewed` comptent les cartes actives distinctes avec état utilisateur. La rétention mature utilise les journaux espacés d'au moins 21 jours (`rating >= 2` est une réussite), la vélocité est la médiane des temps plafonnés à 20 000 ms, le streak est le maximum parmi les paquets et `decks_count` le nombre d'adhésions.
+
+**Réponse `200 OK` :**
+
+```json
+[
+  {
+    "user_id": "770e8400-e29b-41d4-a716-446655440111",
+    "username": "marcel",
+    "avatar_url": null,
+    "total_xp": 1540,
+    "weighted_mastery_score": 142.65,
+    "mastered_cards_count": 28,
+    "total_cards_reviewed": 45,
+    "mature_retention_rate": 0.92,
+    "median_response_ms": 1850.0,
+    "current_streak": 7,
+    "longest_streak": 14,
+    "contribution_score": 12,
+    "decks_count": 4
+  }
+]
+```
+
+### `POST /rest/v1/rpc/get_decks_catalog`
+
+**Requête JSON :** `{"p_search": "physique"}` (ou `{"p_search": null}` pour le catalogue complet). La recherche non vide filtre `title ILIKE '%p_search%'`. Tous les paquets sont inclus, même si `is_public = false`. `member_count` inclut les propriétaires, `card_count` compte les cartes actives, et les résultats sont triés par `member_count DESC`, `card_count DESC`, puis `created_at DESC`.
+
+**Réponse `200 OK` :**
+
+```json
+[
+  {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "title": "Physique",
+    "description": "Notions fondamentales",
+    "owner_id": "770e8400-e29b-41d4-a716-446655440111",
+    "owner_username": "marcel",
+    "member_count": 12,
+    "card_count": 80,
+    "is_member": false,
+    "created_at": "2026-11-30T09:00:00Z",
+    "updated_at": "2026-12-01T14:25:00Z"
+  }
+]
+```
+
+### `POST /rest/v1/rpc/join_deck_from_catalog`
+
+**Requête JSON :** `{"p_deck_id": "550e8400-e29b-41d4-a716-446655440000"}`. Ajoute l'utilisateur authentifié comme `member`, sans code d'invitation. L'opération est idempotente et retourne `true`.
+
+Les trois RPC sont en `SECURITY DEFINER` et accordées à `authenticated` et `service_role`.
+
 ### `POST /rest/v1/rpc/get_deck_leaderboard`
 
 **Requête JSON :**
@@ -200,4 +255,10 @@ Envoie les révisions effectuées hors-ligne, met à jour les états FSRS et ré
 | `user_card_states` | `UserCardStateDto` à l’envoi et `RemoteStateDto` à la réception ; `last_reviewed_at` est nullable | `UserCardStateEntity` |
 | `review_logs` | `ReviewDto` ; l’utilisateur et le paquet sont injectés par `sync_delta`, `synced_at` est géré côté serveur | `ReviewLogEntity` (`sync_status` est un champ local) |
 
-Les RPC de l’application sont `sync_delta` (`SyncDeltaRequest` / `SyncDeltaResponse`) et `get_deck_leaderboard` (`LeaderboardEntry`). `sync_push_reviews` et `sync_pull_delta` sont des fonctions auxiliaires appelées par `sync_delta` sous `SECURITY DEFINER` ; elles ne sont pas directement exécutables par `anon`, `authenticated` ou `service_role` et ne constituent pas des endpoints Android.
+| RPC | DTO Kotlin / notes |
+| --- | --- |
+| `get_global_leaderboard` | `GlobalLeaderboardEntry` ; tous les champs de réponse restent en `snake_case` |
+| `get_decks_catalog` | `CatalogDeckDto` ; le compteur de cartes couvre les cartes `active` |
+| `join_deck_from_catalog` | `p_deck_id` UUID ; retour booléen, jointure `member` idempotente |
+
+Les RPC de l’application sont `sync_delta` (`SyncDeltaRequest` / `SyncDeltaResponse`), `get_deck_leaderboard` (`LeaderboardEntry`), `get_global_leaderboard` (`GlobalLeaderboardEntry`), `get_decks_catalog` (`CatalogDeckDto`) et `join_deck_from_catalog`. `sync_push_reviews` et `sync_pull_delta` sont des fonctions auxiliaires appelées par `sync_delta` sous `SECURITY DEFINER` ; elles ne sont pas directement exécutables par `anon`, `authenticated` ou `service_role` et ne constituent pas des endpoints Android.

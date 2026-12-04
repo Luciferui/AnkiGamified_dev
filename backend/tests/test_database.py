@@ -200,6 +200,7 @@ def db_migrated() -> Iterator[psycopg.Connection]:
             "20261201000001_global_difficulty_trigger.sql",
             "20261201000002_rpc_sync_and_leaderboard.sql",
             "20261201000003_internal_rpc_permissions.sql",
+            "20261201000004_global_leaderboard_and_decks_catalog.sql",
         ]
         # Verify idempotent re-application succeeds cleanly
         apply_migrations(conn)
@@ -274,7 +275,23 @@ def test_schema_objects_indexes_and_bucket(db_migrated: psycopg.Connection) -> N
             "sync_pull_delta",
             "sync_delta",
             "get_deck_leaderboard",
+            "get_global_leaderboard",
+            "get_decks_catalog",
+            "join_deck_from_catalog",
         }.issubset(functions)
+
+        for signature in (
+            "public.get_global_leaderboard()",
+            "public.get_decks_catalog(text)",
+            "public.join_deck_from_catalog(uuid)",
+        ):
+            cur.execute(
+                "SELECT has_function_privilege('authenticated', %s, 'EXECUTE'), "
+                "has_function_privilege('service_role', %s, 'EXECUTE'), "
+                "has_function_privilege('anon', %s, 'EXECUTE');",
+                (signature, signature, signature),
+            )
+            assert cur.fetchone() == (True, True, False)
 
         cur.execute("SELECT public FROM storage.buckets WHERE id = 'card-media';")
         row = cur.fetchone()
@@ -723,3 +740,117 @@ def test_get_deck_leaderboard_all_metrics_exact(
         assert charlie_row["longest_streak"] == 1
         assert charlie_row["contribution_score"] == 0
         assert charlie_row["total_deck_xp"] == 20
+
+
+def test_global_leaderboard_metrics_include_every_profile_and_order_by_xp_then_mastery(
+    sandbox: tuple[psycopg.Connection, list[uuid.UUID]],
+) -> None:
+    conn, created_users = sandbox
+    with conn.cursor() as cur:
+        alice = _seed_user(cur, "global_alice")
+        bob = _seed_user(cur, "global_bob")
+        empty = _seed_user(cur, "global_empty")
+        created_users.extend([alice, bob, empty])
+        cur.execute("UPDATE public.profiles SET total_xp = 500 WHERE id = %s;", (alice,))
+        cur.execute("UPDATE public.profiles SET total_xp = 500 WHERE id = %s;", (bob,))
+
+        deck_id = _seed_deck(cur, alice, "Global metrics", [alice, bob])
+        card_id = _seed_card(cur, deck_id, alice, "Q", "A")
+        now = datetime.now(timezone.utc)
+        cur.execute(
+            """
+            INSERT INTO public.user_card_states (
+              user_id, card_id, deck_id, state, stability, difficulty, reps,
+              lapses, interval_days, last_reviewed_at
+            ) VALUES (%s, %s, %s, 'review', 100, 4, 2, 0, 100, %s);
+            """,
+            (bob, card_id, deck_id, now),
+        )
+        cur.execute(
+            """
+            INSERT INTO public.review_logs (
+              id, user_id, card_id, deck_id, rating, response_time_ms,
+              combo_count, xp_earned, scheduled_days, elapsed_days, reviewed_at
+            ) VALUES (%s, %s, %s, %s, 3, 25000, 1, 25, 30, 21, %s);
+            """,
+            (uuid.uuid4(), bob, card_id, deck_id, now),
+        )
+        cur.execute(
+            "UPDATE public.deck_members SET current_streak = 4, longest_streak = 9 WHERE deck_id = %s AND user_id = %s;",
+            (deck_id, bob),
+        )
+        conn.commit()
+
+        with as_authenticated(cur, bob):
+            cur.execute("SELECT * FROM public.get_global_leaderboard();")
+            rows = cur.fetchall()
+            columns = [desc[0] for desc in cur.description]
+        leaderboard = [dict(zip(columns, row)) for row in rows]
+        by_id = {row["user_id"]: row for row in leaderboard}
+
+        assert set(by_id) >= {alice, bob, empty}
+        assert [row["user_id"] for row in leaderboard].index(bob) < [
+            row["user_id"] for row in leaderboard
+        ].index(alice)
+        assert by_id[bob]["mastered_cards_count"] == 1
+        assert by_id[bob]["total_cards_reviewed"] == 1
+        assert by_id[bob]["weighted_mastery_score"] > 0
+        assert by_id[bob]["mature_retention_rate"] == pytest.approx(1.0)
+        assert by_id[bob]["median_response_ms"] == pytest.approx(20000.0)
+        assert by_id[bob]["current_streak"] == 4
+        assert by_id[bob]["longest_streak"] == 9
+        assert by_id[bob]["contribution_score"] == 0
+        assert by_id[alice]["contribution_score"] == 1
+        assert by_id[bob]["decks_count"] == 1
+        assert by_id[empty]["total_cards_reviewed"] == 0
+        assert by_id[empty]["decks_count"] == 0
+
+
+def test_decks_catalog_includes_private_searches_and_join_is_idempotent(
+    sandbox: tuple[psycopg.Connection, list[uuid.UUID]],
+) -> None:
+    conn, created_users = sandbox
+    with conn.cursor() as cur:
+        owner = _seed_user(cur, "catalog_owner")
+        member = _seed_user(cur, "catalog_member")
+        outsider = _seed_user(cur, "catalog_outsider")
+        created_users.extend([owner, member, outsider])
+        private_deck = _seed_deck(cur, owner, "Hidden Biology Catalog", [member], is_public=False)
+        other_deck = _seed_deck(cur, owner, "Visible History", is_public=True)
+        _seed_card(cur, private_deck, owner, "Bio", "Biology")
+        _seed_card(cur, private_deck, owner, "Bio 2", "Biology")
+        _seed_card(cur, other_deck, owner, "History", "History")
+        conn.commit()
+
+        with as_authenticated(cur, outsider):
+            cur.execute("SELECT * FROM public.get_decks_catalog(%s);", ("bIoLoGy",))
+            columns = [desc[0] for desc in cur.description]
+            filtered = [dict(zip(columns, row)) for row in cur.fetchall()]
+            assert len(filtered) == 1
+            result = filtered[0]
+            assert result["id"] == private_deck
+            assert result["owner_id"] == owner
+            assert result["member_count"] == 2
+            assert result["card_count"] == 2
+            assert result["is_member"] is False
+
+            _expect_pg_raise(cur, "Unauthorized", "SELECT public.join_deck_from_catalog(%s);", (private_deck,))
+
+        with as_authenticated(cur, member):
+            cur.execute("SELECT * FROM public.get_decks_catalog(NULL);")
+            columns = [desc[0] for desc in cur.description]
+            catalog = [dict(zip(columns, row)) for row in cur.fetchall()]
+            hidden = next(row for row in catalog if row["id"] == private_deck)
+            assert hidden["is_member"] is True
+            assert [row["id"] for row in catalog] == [private_deck, other_deck]
+
+        with as_authenticated(cur, outsider):
+            cur.execute("SELECT public.join_deck_from_catalog(%s);", (private_deck,))
+            assert cur.fetchone()[0] is True
+            cur.execute("SELECT public.join_deck_from_catalog(%s);", (private_deck,))
+            assert cur.fetchone()[0] is True
+            cur.execute(
+                "SELECT role, count(*) OVER () FROM public.deck_members WHERE deck_id = %s AND user_id = %s;",
+                (private_deck, outsider),
+            )
+            assert cur.fetchone() == ("member", 1)

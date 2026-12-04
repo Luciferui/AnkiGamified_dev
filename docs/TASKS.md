@@ -22,3 +22,12 @@
 - [x] **T4.3 — Ajout collaboratif & Signalement in-app :** Ajouter l'écran de création/édition de carte dans un paquet partagé (avec upload d'image/audio vers `card-media`) et le bouton de signalement (`card_flags`).
 - [x] **T4.4 — Écran Leaderboard & Statistiques détaillées :** Implémenter l'écran Leaderboard d'un paquet consommant `get_deck_leaderboard`, avec podium, tri par **Maîtrise Pondérée**, **Rétention Mature**, **Vélocité**, **Régularité** et **Contributions**, graphique comparatif de rétention et Top 5 des cartes difficiles.
 - [x] **T4.5 — Import mobile Anki `.apkg` :** Ajouter le sélecteur de fichier, la progression d'extraction/déduplication SHA-256, l'insertion Room idempotente et la synchronisation delta dans un paquet existant ou partagé.
+
+## Phase 5 — Refonte Duolingo & découverte sociale
+- [x] **T5.1 — RPC classement global et catalogue :** Ajouter `get_global_leaderboard`, `get_decks_catalog` et `join_deck_from_catalog` dans une migration, synchroniser le schéma et le contrat API, et couvrir permissions, métriques, recherche, tri et jointure idempotente avec pytest.
+- [ ] **T5.2 — Data Android pour catalogue et classement global :** Ajouter les DTO snake_case, RPC distantes et fonctions Repository offline-first pour lire le classement/catalogue et rejoindre un paquet en le mettant en cache localement.
+- [ ] **T5.3 — Design system Duolingo :** Définir les palettes clair/sombre et la typographie, puis créer DuoButton, DuoCard, DuoProgressBar et DuoStatPill.
+- [ ] **T5.4 — Navigation principale à trois onglets :** Séparer Mes paquets, Classements et Explorer des écrans immersifs, ajouter la barre inférieure emoji et gérer le retour Android.
+- [ ] **T5.5 — Écrans Mes paquets, détail et Explorer :** Refaire DecksScreen/DeckDetail, implémenter la recherche et la jointure catalogue, et ajouter les tests Explorer/navigation.
+- [ ] **T5.6 — Classements globaux et par paquet :** Ajouter sélection globale/par paquet, métriques triables et podium, avec ViewModel et tests adaptés.
+- [ ] **T5.7 — Harmonisation Auth, révision, édition et import :** Appliquer les composants Duolingo aux écrans restants et compléter les tests UI Robolectric sans modifier FSRS ni CardWebView.
