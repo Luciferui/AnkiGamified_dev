@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -117,6 +118,20 @@ import com.example.ankigamified.ui.viewmodel.LeaderboardUiEvent
 import com.example.ankigamified.ui.viewmodel.LeaderboardUiState
 import com.example.ankigamified.ui.viewmodel.ApkgImportUiEvent
 import com.example.ankigamified.ui.viewmodel.ApkgImportUiState
+import com.example.ankigamified.ui.viewmodel.ExploreUiState
+import com.example.ankigamified.ui.viewmodel.ExploreUiEvent
+import com.example.ankigamified.ui.components.DuoButton
+import com.example.ankigamified.ui.components.DuoCard
+import com.example.ankigamified.ui.components.DuoProgressBar
+import com.example.ankigamified.ui.components.DuoStatPill
+import com.example.ankigamified.ui.theme.DuoBlue
+import com.example.ankigamified.ui.theme.DuoBlueEdge
+import com.example.ankigamified.ui.theme.DuoGreen
+import com.example.ankigamified.ui.theme.DuoGold
+import com.example.ankigamified.ui.theme.DuoGreenEdge
+import com.example.ankigamified.ui.theme.DuoOrange
+import com.example.ankigamified.ui.theme.DuoPurple
+import com.example.ankigamified.ui.theme.DuoRed
 import com.example.ankigamified.data.ApkgImportStage
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -135,17 +150,16 @@ fun AuthScreen(state: DecksUiState, onEvent: (DecksUiEvent) -> Unit) {
         }
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(24.dp), contentAlignment = Alignment.Center) {
-        Card(shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("Anki Gamifié", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Text("Vos révisions restent disponibles hors ligne.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        DuoCard(Modifier.fillMaxWidth(), accent = DuoGreen) {
+                Text("🦉", fontSize = 52.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Text("Anki Gamifié", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Text("Apprends un peu chaque jour. Tes révisions restent disponibles hors ligne.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(state.email, { onEvent(DecksUiEvent.EmailChanged(it)) }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
                 OutlinedTextField(state.password, { onEvent(DecksUiEvent.PasswordChanged(it)) }, label = { Text("Mot de passe") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), visualTransformation = PasswordVisualTransformation())
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Button(onClick = { onEvent(DecksUiEvent.SignIn) }, enabled = !state.loading, modifier = Modifier.fillMaxWidth()) { Text(if (state.loading) "Connexion…" else "Se connecter") }
-                OutlinedButton(onClick = { onEvent(DecksUiEvent.SignUp) }, enabled = !state.loading, modifier = Modifier.fillMaxWidth()) { Text("Créer un compte email") }
-                FilledTonalButton(onClick = { onEvent(DecksUiEvent.GoogleSignIn) }, enabled = !state.loading, modifier = Modifier.fillMaxWidth()) { Text("Continuer avec Google") }
-            }
+                DuoButton(if (state.loading) "Connexion…" else "Se connecter", { onEvent(DecksUiEvent.SignIn) }, enabled = !state.loading, modifier = Modifier.fillMaxWidth())
+                DuoButton("Créer un compte email", { onEvent(DecksUiEvent.SignUp) }, enabled = !state.loading, color = DuoBlue, edgeColor = DuoBlueEdge, modifier = Modifier.fillMaxWidth())
+                DuoButton("Continuer avec Google", { onEvent(DecksUiEvent.GoogleSignIn) }, enabled = !state.loading, color = DuoBlue, edgeColor = DuoBlueEdge, modifier = Modifier.fillMaxWidth())
         }
     }
 }
@@ -177,18 +191,18 @@ fun DecksScreen(
             }
             if (deckId == null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    FilledTonalButton(onClick = { onEvent(DecksUiEvent.ShowDialog(DeckDialog.CREATE)) }, modifier = Modifier.weight(1f)) { Text("+ Créer un paquet") }
-                    OutlinedButton(onClick = { onEvent(DecksUiEvent.ShowDialog(DeckDialog.JOIN)) }, modifier = Modifier.weight(1f)) { Text("Rejoindre") }
+                    DuoButton("+ Créer", { onEvent(DecksUiEvent.ShowDialog(DeckDialog.CREATE)) }, modifier = Modifier.weight(1f))
+                    DuoButton("🔑 Code", { onEvent(DecksUiEvent.ShowDialog(DeckDialog.JOIN)) }, color = DuoBlue, edgeColor = DuoBlueEdge, modifier = Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val status = when { !state.online -> "Hors ligne"; state.syncingDeckId != null -> "Synchronisation…"; else -> "En ligne" }
-                    Badge(containerColor = if (state.online) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.errorContainer) { Text(status) }
+                    DuoStatPill(if (state.online) "🌐 $status" else "📴 $status", color = if (state.online) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.errorContainer, contentColor = if (state.online) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onErrorContainer)
                     state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 }
                 if (state.loading && state.decks.isEmpty()) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 else if (state.decks.isEmpty()) Text("Aucun paquet pour le moment. Créez-en un ou rejoignez un groupe.", Modifier.padding(vertical = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 14.dp)) {
+                else LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f).padding(top = 14.dp)) {
                     items(state.decks, key = { it.deck.id }) { summary -> DeckTile(summary, state, onEvent) { onEvent(DecksUiEvent.OpenDeck(summary.deck.id)) } }
                 }
                 state.notice?.let { Text(it, modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.primary) }
@@ -206,24 +220,24 @@ fun DecksScreen(
 @Composable
 private fun DeckTile(summary: DeckSummary, state: DecksUiState, onEvent: (DecksUiEvent) -> Unit, open: () -> Unit) {
     val tier = masteryTier(summary.masteryProgress)
-    Card(onClick = open, shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val accents = listOf(DuoGreen, DuoBlue, DuoPurple, DuoOrange, Color(0xFFFFC800))
+    val accent = accents[(summary.deck.id.hashCode() and Int.MAX_VALUE) % accents.size]
+    DuoCard(Modifier.fillMaxWidth().clickable(onClick = open), accent = accent) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
-                    Text(summary.deck.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text("${listOf("📘", "🧠", "🗺️", "🧪", "🎨")[(summary.deck.id.hashCode() and Int.MAX_VALUE) % 5]} ${summary.deck.title}", style = MaterialTheme.typography.titleLarge)
                     Text(summary.deck.description.ifBlank { "Paquet collaboratif" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                 }
                 Text(tier, color = tierColor(summary.masteryProgress), fontWeight = FontWeight.Bold)
             }
-            LinearProgressIndicator(progress = { summary.masteryProgress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape))
+            DuoProgressBar(summary.masteryProgress, color = accent)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                AssistChip(onClick = open, label = { Text("${summary.dueCount} dues aujourd'hui") })
-                Text("🔥 ${summary.streak}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.tertiary)
+                DuoStatPill("${summary.dueCount} dues", color = Color(0xFFFFE6E6), contentColor = DuoRed)
+                DuoStatPill("🔥 ${summary.streak}", color = Color(0xFFFFF1BC))
                 TextButton(onClick = { onEvent(DecksUiEvent.SyncDeck(summary.deck.id)) }, enabled = state.syncingDeckId != summary.deck.id) {
                     Text(if (state.syncingDeckId == summary.deck.id) "Sync…" else if (summary.pendingCount > 0) "Sync · ${summary.pendingCount}" else "Sync")
                 }
             }
-        }
     }
 }
 
@@ -238,13 +252,11 @@ private fun DeckDetail(summary: DeckSummary, state: DecksUiState, onEvent: (Deck
         }
     }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 12.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        DuoCard(Modifier.fillMaxWidth(), accent = DuoGreen) {
                 Text("Maîtrise ${masteryTier(summary.masteryProgress)}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                LinearProgressIndicator(progress = { summary.masteryProgress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(10.dp).clip(CircleShape))
+                DuoProgressBar(summary.masteryProgress)
                 Text("${summary.masteredCount} maîtrisées sur ${summary.totalCards} cartes · 🔥 ${summary.streak} jours de série")
                 Text("${summary.pendingCount} changements en attente", color = MaterialTheme.colorScheme.onPrimaryContainer)
-            }
         }
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
             Row(
@@ -275,10 +287,10 @@ private fun DeckDetail(summary: DeckSummary, state: DecksUiState, onEvent: (Deck
                 }
             }
         }
-        Button(onClick = start, modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("Réviser · ${summary.dueCount} cartes") }
-        OutlinedButton(onClick = add, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("+ Ajouter une carte") }
-        OutlinedButton(onClick = leaderboard, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("🏆 Classement du groupe") }
-        OutlinedButton(onClick = import, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Importer un fichier .apkg") }
+        DuoButton("Réviser · ${summary.dueCount} cartes", start, modifier = Modifier.fillMaxWidth())
+        DuoButton("+ Ajouter une carte", add, color = DuoBlue, edgeColor = DuoBlueEdge, modifier = Modifier.fillMaxWidth())
+        DuoButton("🏆 Classement du paquet", leaderboard, color = Color(0xFFFFC800), edgeColor = Color(0xFFE5A400), modifier = Modifier.fillMaxWidth())
+        DuoButton("Importer un fichier .apkg", import, color = DuoBlue, edgeColor = DuoBlueEdge, modifier = Modifier.fillMaxWidth())
         OutlinedButton(onClick = { onEvent(DecksUiEvent.SyncDeck(summary.deck.id)) }, enabled = state.syncingDeckId != summary.deck.id, modifier = Modifier.fillMaxWidth()) { Text(if (state.syncingDeckId == summary.deck.id) "Synchronisation…" else "Synchroniser maintenant") }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         state.notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
@@ -331,7 +343,7 @@ fun ReviewScreen(state: ReviewUiState, onEvent: (ReviewUiEvent) -> Unit, onBack:
                 }
             }
             Spacer(Modifier.height(12.dp))
-            LinearProgressIndicator(progress = { state.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape))
+            DuoProgressBar(state.progress, color = DuoBlue)
             Spacer(Modifier.height(18.dp))
             when {
                 state.loading && card == null -> CircularProgressIndicator(Modifier.padding(40.dp))
@@ -343,23 +355,21 @@ fun ReviewScreen(state: ReviewUiState, onEvent: (ReviewUiEvent) -> Unit, onBack:
                             Text("Ajoutez une carte ou importez un paquet Anki pour commencer.", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                         }
                         state.earlyReviewMode -> {
-                            Text("🎉", fontSize = 52.sp)
+                            Text("🎉 🎊 🥳", fontSize = 40.sp)
                             Text("Session terminée", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                            Text("${state.xp} XP gagnés · Combo final x${comboMultiplier(state.combo)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            DuoStatPill("⚡ ${state.xp} XP gagnés · 🔥 x${"%.1f".format(comboMultiplier(state.combo))}")
                         }
                         else -> {
-                            Text("🎉", fontSize = 52.sp)
+                            Text("🎉 🎊 🥳", fontSize = 40.sp)
                             Text(
                                 if (state.totalCards == 0) "Aucune carte n'est due aujourd'hui" else "Toutes les cartes du jour sont révisées",
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
                             )
-                            Text("${state.xp} XP gagnés · Combo final x${comboMultiplier(state.combo)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            DuoStatPill("⚡ ${state.xp} XP gagnés · 🔥 x${"%.1f".format(comboMultiplier(state.combo))}")
                             Spacer(Modifier.height(12.dp))
-                            Button(onClick = { onEvent(ReviewUiEvent.ReviewEarly) }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                                Text("Réviser en avance")
-                            }
+                            DuoButton("Réviser en avance", { onEvent(ReviewUiEvent.ReviewEarly) }, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
@@ -370,13 +380,13 @@ fun ReviewScreen(state: ReviewUiState, onEvent: (ReviewUiEvent) -> Unit, onBack:
                         TextButton(onClick = { onEvent(ReviewUiEvent.OpenFlag) }) { Text("Signaler / corriger") }
                     }
                     if (!state.showingAnswer) {
-                        Button(onClick = { onEvent(ReviewUiEvent.Flip) }, modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("Afficher la réponse") }
+                        DuoButton("Afficher la réponse", { onEvent(ReviewUiEvent.Flip) }, modifier = Modifier.fillMaxWidth())
                     } else {
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            RatingButton("À revoir", state.intervalLabels[ReviewRating.AGAIN].orEmpty(), MaterialTheme.colorScheme.errorContainer, Modifier.weight(1f)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.AGAIN)) }
-                            RatingButton("Difficile", state.intervalLabels[ReviewRating.HARD].orEmpty(), MaterialTheme.colorScheme.tertiaryContainer, Modifier.weight(1f)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.HARD)) }
-                            RatingButton("Bien", state.intervalLabels[ReviewRating.GOOD].orEmpty(), MaterialTheme.colorScheme.primaryContainer, Modifier.weight(1f)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.GOOD)) }
-                            RatingButton("Facile", state.intervalLabels[ReviewRating.EASY].orEmpty(), MaterialTheme.colorScheme.secondaryContainer, Modifier.weight(1f)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.EASY)) }
+                            DuoButton("À revoir\n${state.intervalLabels[ReviewRating.AGAIN].orEmpty()}", { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.AGAIN)) }, color = DuoRed, edgeColor = Color(0xFFD93636), modifier = Modifier.weight(1f).height(66.dp))
+                            DuoButton("Difficile\n${state.intervalLabels[ReviewRating.HARD].orEmpty()}", { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.HARD)) }, color = DuoOrange, edgeColor = Color(0xFFD97F00), modifier = Modifier.weight(1f).height(66.dp))
+                            DuoButton("Bien\n${state.intervalLabels[ReviewRating.GOOD].orEmpty()}", { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.GOOD)) }, modifier = Modifier.weight(1f).height(66.dp))
+                            DuoButton("Facile\n${state.intervalLabels[ReviewRating.EASY].orEmpty()}", { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.EASY)) }, color = DuoBlue, edgeColor = DuoBlueEdge, modifier = Modifier.weight(1f).height(66.dp))
                         }
                     }
                     state.floatingXp?.let { FloatingXp(it) }
@@ -525,21 +535,14 @@ private fun ComboBadge(combo: Int) {
     val pulse by transition.animateFloat(1f, 1.08f, infiniteRepeatable(tween(600), repeatMode = androidx.compose.animation.core.RepeatMode.Reverse), label = "pulse")
     val multiplier = comboMultiplier(combo)
     val tint = when { multiplier >= 3 -> Color(0xFFFFB74D); multiplier >= 2 -> Color(0xFFCE93D8); multiplier >= 1.5 -> Color(0xFF80CBC4); else -> MaterialTheme.colorScheme.tertiaryContainer }
-    Surface(shape = CircleShape, color = tint.copy(alpha = 0.35f), modifier = Modifier.graphicsLayer { if (combo > 0) scaleX = pulse; if (combo > 0) scaleY = pulse }) {
-        Text("🔥 x${"%.1f".format(multiplier)}", Modifier.padding(horizontal = 11.dp, vertical = 7.dp), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-    }
+    DuoStatPill("🔥 x${"%.1f".format(multiplier)}", color = tint.copy(alpha = 0.75f), modifier = Modifier.graphicsLayer { if (combo > 0) scaleX = pulse; if (combo > 0) scaleY = pulse })
 }
 
 private fun comboMultiplier(combo: Int) = (1.0 + combo * 0.1).coerceAtMost(3.0)
 
 @Composable
 private fun RatingButton(label: String, interval: String, color: Color, modifier: Modifier, onClick: () -> Unit) {
-    FilledTonalButton(onClick, modifier.height(62.dp), shape = RoundedCornerShape(16.dp), colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(containerColor = color), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 5.dp)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(interval, fontSize = 11.sp)
-        }
-    }
+    DuoButton("$label\n$interval", onClick, color = color, modifier = modifier.height(62.dp))
 }
 
 @Composable
@@ -579,16 +582,12 @@ fun CardEditorScreen(state: CardEditorUiState, onEvent: (CardEditorUiEvent) -> U
     }
     LaunchedEffect(state.saved) { if (state.saved) onSaved() }
     Scaffold(bottomBar = {
-        Surface(tonalElevation = 3.dp) {
-            Button(
-                onClick = { onEvent(CardEditorUiEvent.Save) },
-                enabled = !state.saving,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).height(52.dp),
-            ) {
-                if (state.saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else Text("Enregistrer la carte")
-            }
-        }
+        DuoButton(
+            text = if (state.saving) "Enregistrement…" else "Enregistrer la carte",
+            onClick = { onEvent(CardEditorUiEvent.Save) },
+            enabled = !state.saving,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        )
     }) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
@@ -644,7 +643,14 @@ private fun tierColor(progress: Float) = when {
 }
 
 @Composable
-fun LeaderboardScreen(state: LeaderboardUiState, onEvent: (LeaderboardUiEvent) -> Unit, onBack: () -> Unit) {
+fun LeaderboardScreen(
+    state: LeaderboardUiState,
+    onEvent: (LeaderboardUiEvent) -> Unit,
+    onBack: () -> Unit,
+    decks: List<DeckSummary> = emptyList(),
+    currentUserId: String? = null,
+    showBackButton: Boolean = false,
+) {
     val ranked = state.rankedEntries
     Scaffold { padding ->
         LazyColumn(
@@ -652,21 +658,30 @@ fun LeaderboardScreen(state: LeaderboardUiState, onEvent: (LeaderboardUiEvent) -
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onBack) { Text("‹ Retour") }
-                    Text("Classement du groupe", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (showBackButton) TextButton(onClick = onBack) { Text("‹ Retour") }
+                    Text(if (state.globalMode) "🏆 Classement global" else "🏆 Classement du paquet", style = MaterialTheme.typography.headlineSmall)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    LeaderboardMetric.entries.forEach { metric ->
-                        if (state.metric == metric) Button(onClick = { onEvent(LeaderboardUiEvent.SelectMetric(metric)) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) { Text(metric.title, maxLines = 1) }
-                        else OutlinedButton(onClick = { onEvent(LeaderboardUiEvent.SelectMetric(metric)) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) { Text(metric.title, maxLines = 1) }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LeaderboardSelector("🌐 Global", selected = state.globalMode) { onEvent(LeaderboardUiEvent.SelectDeck(null)) }
+                    decks.forEach { deck ->
+                        LeaderboardSelector(deck.deck.title, selected = !state.globalMode && state.deckId == deck.deck.id) {
+                            onEvent(LeaderboardUiEvent.SelectDeck(deck.deck.id))
+                        }
                     }
                 }
-                Text(metricDescription(state.metric), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 5.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    LeaderboardMetric.entries.filter { state.globalMode || it != LeaderboardMetric.TOTAL_XP }.forEach { metric ->
+                        LeaderboardSelector(metric.title, selected = state.metric == metric) {
+                            onEvent(LeaderboardUiEvent.SelectMetric(metric))
+                        }
+                    }
+                }
+                Text(metricDescription(state.metric), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
             if (state.loading) item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
             state.error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-            if (!state.loading && ranked.isEmpty() && state.error == null) item { Text("Pas encore de statistiques pour ce paquet.") }
+            if (!state.loading && ranked.isEmpty() && state.error == null) item { Text(if (state.globalMode) "Aucune statistique globale pour le moment." else "Pas encore de statistiques pour ce paquet.") }
             if (ranked.isNotEmpty()) item {
                 Text("Podium", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -674,14 +689,18 @@ fun LeaderboardScreen(state: LeaderboardUiState, onEvent: (LeaderboardUiEvent) -
                     podium.forEach { (rank, member) ->
                         if (member == null) Spacer(Modifier.weight(1f)) else Card(
                             modifier = Modifier.weight(1f).height((if (rank == 0) 150 else 126).dp),
-                            colors = CardDefaults.cardColors(containerColor = if (rank == 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh),
+                            colors = CardDefaults.cardColors(containerColor = when (rank) {
+                                0 -> Color(0xFFFFF1BC)
+                                1 -> Color(0xFFE7EEF1)
+                                else -> Color(0xFFFFE6D0)
+                            }),
                         ) {
                             Column(Modifier.fillMaxSize().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 Text(listOf("🥇", "🥈", "🥉")[rank], fontSize = 25.sp)
-                                Text(member.username, maxLines = 1, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(member.username + if (member.userId == currentUserId) " · toi" else "", maxLines = 1, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 Text(metricValue(member, state.metric), style = MaterialTheme.typography.bodySmall)
                                 if (state.metric == LeaderboardMetric.MATURE_RETENTION) {
-                                    LinearProgressIndicator(progress = { (member.matureRetentionRate ?: 0.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp).height(5.dp).clip(CircleShape))
+                                    DuoProgressBar((member.matureRetentionRate ?: 0.0).toFloat(), Modifier.padding(top = 5.dp), color = DuoGreen)
                                 }
                             }
                         }
@@ -691,25 +710,30 @@ fun LeaderboardScreen(state: LeaderboardUiState, onEvent: (LeaderboardUiEvent) -
             if (ranked.size > 3) item { Text("Membres", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
             itemsIndexed(ranked.drop(3), key = { _, member -> member.userId }) { index, member ->
                 val rank = index + 4
-                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DuoCard(Modifier.fillMaxWidth(), accent = if (member.userId == currentUserId) DuoGreen else null) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("$rank. ${member.username}", fontWeight = FontWeight.SemiBold)
+                            Text("$rank. ${member.username}${if (member.userId == currentUserId) " · toi" else ""}", fontWeight = FontWeight.SemiBold)
                             Text(metricValue(member, state.metric), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         }
                         if (state.metric == LeaderboardMetric.MATURE_RETENTION) {
-                            LinearProgressIndicator(progress = { (member.matureRetentionRate ?: 0.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape))
+                            DuoProgressBar((member.matureRetentionRate ?: 0.0).toFloat())
                             Text("${((member.matureRetentionRate ?: 0.0) * 100).roundToInt()} % · ${member.masteredCardsCount} cartes maîtrisées", style = MaterialTheme.typography.bodySmall)
                         }
-                    }
                 }
             }
-            item {
+            if (!state.globalMode) item {
                 Text("Cartes les plus difficiles du groupe", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
                 if (state.difficultCards.isEmpty()) Text("Aucune difficulté mesurée pour le moment.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            itemsIndexed(state.difficultCards.take(5), key = { _, card -> card.id }) { index, card -> DifficultCardRow(index + 1, card) }
+            if (!state.globalMode) itemsIndexed(state.difficultCards.take(5), key = { _, card -> card.id }) { index, card -> DifficultCardRow(index + 1, card) }
         }
+    }
+}
+
+@Composable
+private fun LeaderboardSelector(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(onClick = onClick, color = if (selected) DuoGold else MaterialTheme.colorScheme.surfaceVariant, shape = CircleShape) {
+        Text(label, Modifier.padding(horizontal = 13.dp, vertical = 9.dp), fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -731,6 +755,7 @@ private fun DifficultCardRow(rank: Int, card: CardEntity) {
 }
 
 private fun metricDescription(metric: LeaderboardMetric) = when (metric) {
+    LeaderboardMetric.TOTAL_XP -> "XP cumulés depuis toutes vos révisions, puis maîtrise pondérée en départage."
     LeaderboardMetric.WEIGHTED_MASTERY -> "Points de maîtrise pondérés par la rétention mature et la difficulté des cartes."
     LeaderboardMetric.MATURE_RETENTION -> "Réussite des cartes matures, étudiées depuis plus de 21 jours."
     LeaderboardMetric.VELOCITY -> "Temps médian de réponse par carte; le plus rapide apparaît en premier."
@@ -739,6 +764,7 @@ private fun metricDescription(metric: LeaderboardMetric) = when (metric) {
 }
 
 private fun metricValue(member: LeaderboardEntry, metric: LeaderboardMetric) = when (metric) {
+    LeaderboardMetric.TOTAL_XP -> "⚡ ${member.totalDeckXp} XP"
     LeaderboardMetric.WEIGHTED_MASTERY -> "${"%.1f".format(member.weightedMasteryScore)} pts"
     LeaderboardMetric.MATURE_RETENTION -> "${((member.matureRetentionRate ?: 0.0) * 100).roundToInt()} %"
     LeaderboardMetric.VELOCITY -> "${"%.1f".format(member.medianResponseMs / 1000.0)} s"
@@ -781,7 +807,7 @@ fun ApkgImportScreen(
             state.progress?.let { progress ->
                 Text(importStageLabel(progress.stage), fontWeight = FontWeight.SemiBold)
                 if (progress.total > 0) {
-                    LinearProgressIndicator(progress = { progress.current.toFloat() / progress.total }, modifier = Modifier.fillMaxWidth())
+                    DuoProgressBar(progress.current.toFloat() / progress.total)
                     Text("${progress.current} / ${progress.total}", style = MaterialTheme.typography.bodySmall)
                 } else CircularProgressIndicator()
             }
@@ -790,9 +816,14 @@ fun ApkgImportScreen(
                 Text("${result.importedCards} cartes importées · ${result.skippedDuplicates} doublons ignorés", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 Text(if (result.synced) "Synchronisation terminée." else "Import enregistré localement; synchronisation mise en attente du réseau.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !state.running && (state.createSharedDeck && state.newDeckTitle.isNotBlank() || !state.createSharedDeck && state.selectedDeckId != null), modifier = Modifier.fillMaxWidth().height(54.dp)) {
-                Text(if (state.running) "Import en cours…" else if (state.result != null) "Importer un autre fichier" else "Choisir un fichier .apkg")
-            }
+            DuoButton(
+                text = if (state.running) "Import en cours…" else if (state.result != null) "Importer un autre fichier" else "Choisir un fichier .apkg",
+                onClick = { picker.launch(arrayOf("*/*")) },
+                enabled = !state.running && (state.createSharedDeck && state.newDeckTitle.isNotBlank() || !state.createSharedDeck && state.selectedDeckId != null),
+                color = DuoBlue,
+                edgeColor = DuoBlueEdge,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

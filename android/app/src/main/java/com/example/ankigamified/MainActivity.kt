@@ -14,6 +14,7 @@ import com.example.ankigamified.ui.viewmodel.DecksViewModel
 import com.example.ankigamified.ui.viewmodel.ReviewViewModel
 import com.example.ankigamified.ui.viewmodel.LeaderboardViewModel
 import com.example.ankigamified.ui.viewmodel.ApkgImportViewModel
+import com.example.ankigamified.ui.viewmodel.ExploreViewModel
 
 class MainActivity : ComponentActivity() {
     private val repository get() = (application as AnkiGamifiedApplication).repository
@@ -22,13 +23,14 @@ class MainActivity : ComponentActivity() {
     private val editorViewModel by viewModels<CardEditorViewModel> { CardEditorViewModel.Factory(repository) }
     private val leaderboardViewModel by viewModels<LeaderboardViewModel> { LeaderboardViewModel.Factory(repository) }
     private val importViewModel by viewModels<ApkgImportViewModel> { ApkgImportViewModel.Factory(application, repository) }
+    private val exploreViewModel by viewModels<ExploreViewModel> { ExploreViewModel.Factory(application, repository) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleAuthCallback(intent)
         setContent {
-            AnkiGamifiedApp(decksViewModel, reviewViewModel, editorViewModel, leaderboardViewModel, importViewModel)
+            AnkiGamifiedApp(decksViewModel, reviewViewModel, editorViewModel, leaderboardViewModel, importViewModel, exploreViewModel)
         }
     }
 

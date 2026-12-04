@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class MainTab { MY_DECKS, LEADERBOARD, EXPLORE }
 enum class AppRoute { DECKS, REVIEW, EDITOR, LEADERBOARD, APKG_IMPORT }
 enum class DeckDialog { CREATE, JOIN }
 
@@ -27,6 +28,7 @@ data class DecksUiState(
     val password: String = "",
     val decks: List<DeckSummary> = emptyList(),
     val route: AppRoute = AppRoute.DECKS,
+    val mainTab: MainTab = MainTab.MY_DECKS,
     val selectedDeckId: String? = null,
     val dialog: DeckDialog? = null,
     val loading: Boolean = false,
@@ -45,6 +47,7 @@ sealed interface DecksUiEvent {
     data object SignOut : DecksUiEvent
     data class GoogleCallback(val accessToken: String) : DecksUiEvent
     data class OpenDeck(val deckId: String) : DecksUiEvent
+    data class SelectTab(val tab: MainTab) : DecksUiEvent
     data object StartReview : DecksUiEvent
     data object OpenEditor : DecksUiEvent
     data object OpenLeaderboard : DecksUiEvent
@@ -73,6 +76,7 @@ class DecksViewModel(private val app: Application, private val repository: AppRe
             DecksUiEvent.SignOut -> { repository.signOut(); mutableState.value = DecksUiState(online = online()) }
             is DecksUiEvent.GoogleCallback -> viewModelScope.launch { runAction { repository.acceptGoogleToken(event.accessToken); refresh() } }
             is DecksUiEvent.OpenDeck -> mutableState.update { it.copy(selectedDeckId = event.deckId, route = AppRoute.DECKS, error = null, notice = null) }
+            is DecksUiEvent.SelectTab -> mutableState.update { it.copy(mainTab = event.tab, selectedDeckId = null, route = AppRoute.DECKS, dialog = null, error = null, notice = null) }
             DecksUiEvent.StartReview -> mutableState.update { it.copy(route = AppRoute.REVIEW) }
             DecksUiEvent.OpenEditor -> mutableState.update { it.copy(route = AppRoute.EDITOR) }
             DecksUiEvent.OpenLeaderboard -> mutableState.update { it.copy(route = AppRoute.LEADERBOARD) }

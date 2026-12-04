@@ -3,6 +3,7 @@ package com.example.ankigamified.ui
 import com.example.ankigamified.data.local.CardEntity
 import com.example.ankigamified.data.LeaderboardDataSource
 import com.example.ankigamified.data.remote.LeaderboardEntry
+import com.example.ankigamified.data.remote.GlobalLeaderboardEntry
 import com.example.ankigamified.ui.viewmodel.LeaderboardMetric
 import com.example.ankigamified.ui.viewmodel.LeaderboardUiEvent
 import com.example.ankigamified.ui.viewmodel.LeaderboardViewModel
@@ -11,10 +12,40 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.Shadows.shadowOf
+import android.os.Looper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class LeaderboardViewModelTest {
+    @Test fun globalLeaderboardDefaultsToXpAndDeckSelectionLoadsDeckMetrics() {
+        val global = listOf(
+            GlobalLeaderboardEntry("u1", "Mina", null, 300, 10.0, 3, 5, .9, 900.0, 5, 10, 2, 4),
+            GlobalLeaderboardEntry("u2", "Noa", null, 500, 4.0, 1, 2, .8, 1200.0, 2, 8, 1, 2),
+        )
+        val deckRows = listOf(member("Deck member", 42.0, .95, 1_100.0, 4, 7, 3))
+        val source = object : LeaderboardDataSource {
+            override suspend fun loadLeaderboard(deckId: String) = deckRows
+            override suspend fun loadMostDifficultCards(deckId: String) = emptyList<CardEntity>()
+            override suspend fun loadGlobalLeaderboard() = global
+        }
+        val viewModel = LeaderboardViewModel(source)
+
+        viewModel.onEvent(LeaderboardUiEvent.LoadGlobal)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(true, viewModel.uiState.value.globalMode)
+        assertEquals(LeaderboardMetric.TOTAL_XP, viewModel.uiState.value.metric)
+        assertEquals(listOf("Noa", "Mina"), viewModel.uiState.value.rankedEntries.map { it.username })
+        assertEquals(500L, viewModel.uiState.value.rankedEntries.first().totalDeckXp)
+
+        viewModel.onEvent(LeaderboardUiEvent.SelectDeck("deck-1"))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(false, viewModel.uiState.value.globalMode)
+        assertEquals("deck-1", viewModel.uiState.value.deckId)
+        assertEquals(LeaderboardMetric.WEIGHTED_MASTERY, viewModel.uiState.value.metric)
+        assertEquals(listOf("Deck member"), viewModel.uiState.value.rankedEntries.map { it.username })
+    }
+
     @Test fun selectingEachMetricUpdatesSelectionAndSortsMembers() {
         val entries = listOf(
             member("Alice", 100.0, .85, 5_000.0, 3, 10, 2),

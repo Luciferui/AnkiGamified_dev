@@ -25,6 +25,7 @@ import com.example.ankigamified.ui.viewmodel.AppRoute
 import com.example.ankigamified.ui.viewmodel.DecksUiEvent
 import com.example.ankigamified.ui.viewmodel.DecksUiState
 import com.example.ankigamified.ui.viewmodel.DecksViewModel
+import com.example.ankigamified.ui.viewmodel.MainTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -82,7 +83,7 @@ class DecksScreenUiTest {
         }
 
         compose.onNodeWithText("Mes paquets").assertIsDisplayed()
-        compose.onNodeWithText(summary.deck.title).performClick()
+        compose.onNodeWithText(summary.deck.title, substring = true).performClick()
         compose.waitForIdle()
 
         compose.onNodeWithText("Code d'invitation").assertIsDisplayed()
@@ -119,6 +120,25 @@ class DecksScreenUiTest {
             assertEquals("deck-1", viewModel.uiState.value.selectedDeckId)
 
             viewModel.onEvent(DecksUiEvent.BackToDecks)
+            assertEquals(AppRoute.DECKS, viewModel.uiState.value.route)
+            assertNull(viewModel.uiState.value.selectedDeckId)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun selectingMainTabClearsDeckDetailAndImmersiveRoute() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val remote = SupabaseRemoteDataSource(SupabaseConfig("https://example.invalid", "anon") { null })
+            val viewModel = DecksViewModel(app, AppRepository(app, db, remote, scheduleSyncWork = false))
+
+            viewModel.onEvent(DecksUiEvent.OpenDeck("deck-1"))
+            viewModel.onEvent(DecksUiEvent.OpenLeaderboard)
+            viewModel.onEvent(DecksUiEvent.SelectTab(MainTab.EXPLORE))
+
+            assertEquals(MainTab.EXPLORE, viewModel.uiState.value.mainTab)
             assertEquals(AppRoute.DECKS, viewModel.uiState.value.route)
             assertNull(viewModel.uiState.value.selectedDeckId)
         } finally {

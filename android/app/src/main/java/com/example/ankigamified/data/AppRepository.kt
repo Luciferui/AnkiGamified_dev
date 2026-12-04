@@ -14,6 +14,8 @@ import com.example.ankigamified.data.local.SyncStatus
 import com.example.ankigamified.data.local.UserCardStateEntity
 import com.example.ankigamified.data.local.PendingCardMutationEntity
 import com.example.ankigamified.data.remote.LeaderboardEntry
+import com.example.ankigamified.data.remote.GlobalLeaderboardEntry
+import com.example.ankigamified.data.remote.CatalogDeckDto
 import com.example.ankigamified.data.remote.AuthSessionDto
 import com.example.ankigamified.data.remote.CardFlagRequest
 import com.example.ankigamified.data.remote.CardDto
@@ -73,6 +75,13 @@ data class ApkgImportResult(val deckId: String, val importedCards: Int, val skip
 interface LeaderboardDataSource {
     suspend fun loadLeaderboard(deckId: String): List<LeaderboardEntry>
     suspend fun loadMostDifficultCards(deckId: String): List<CardEntity>
+    suspend fun loadGlobalLeaderboard(): List<GlobalLeaderboardEntry> = emptyList()
+}
+
+interface ExploreDataSource {
+    fun currentUserId(): String?
+    suspend fun loadDecksCatalog(search: String?): List<CatalogDeckDto>
+    suspend fun joinDeckFromCatalog(deckId: String, userId: String): DeckSummary
 }
 
 class AppRepository(
@@ -81,7 +90,7 @@ class AppRepository(
     private val remote: SupabaseRemoteDataSource,
     private val scheduleSyncWork: Boolean = true,
     private val ankiParser: AnkiPackageParser = AnkiPackageParser(),
-) : LeaderboardDataSource {
+) : LeaderboardDataSource, ExploreDataSource {
     private val preferences = context.getSharedPreferences("supabase-session", Context.MODE_PRIVATE)
 
     fun session(): AppSession? {
@@ -89,6 +98,8 @@ class AppRepository(
         val userId = preferences.getString("user_id", null) ?: return null
         return AppSession(userId, preferences.getString("email", null), token, preferences.getString("refresh_token", null))
     }
+
+    override fun currentUserId(): String? = session()?.userId
 
     suspend fun signIn(email: String, password: String): AppSession = saveSession(remote.signIn(email, password))
 
@@ -180,6 +191,47 @@ class AppRepository(
         }
         runCatching { refreshDecks(userId) }
         return localDecks(userId).first { it.deck.id == dto.id }
+    }
+
+    override suspend fun loadGlobalLeaderboard(): List<GlobalLeaderboardEntry> = remote.globalLeaderboard()
+
+    override suspend fun loadDecksCatalog(search: String?): List<CatalogDeckDto> = remote.decksCatalog(search)
+
+    override suspend fun joinDeckFromCatalog(deckId: String, userId: String): DeckSummary {
+        val catalogDeck = remote.decksCatalog().firstOrNull { it.id == deckId }
+            ?: error("Paquet introuvable dans le catalogue")
+        check(remote.joinDeckById(deckId)) { "Impossible de rejoindre ce paquet" }
+
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            database.deckDao().upsert(
+                DeckEntity(
+                    id = catalogDeck.id,
+                    title = catalogDeck.title,
+                    description = catalogDeck.description,
+                    ownerId = catalogDeck.ownerId,
+                    createdAt = catalogDeck.createdAt.toMillis(),
+                    updatedAt = catalogDeck.updatedAt.toMillis(),
+                ),
+            )
+            database.deckMemberDao().upsertAll(
+                listOf(DeckMemberEntity(catalogDeck.id, userId, role = "member", joinedAt = now)),
+            )
+        }
+
+        val cards = remote.cardsForDeck(deckId)
+        val states = remote.statesForDeck(deckId)
+        database.withTransaction {
+            database.cardDao().upsertAll(cards.map { it.toEntity() })
+            database.userCardStateDao().upsertAll(states.map { it.toEntity() })
+            val knownIds = states.map { it.cardId }.toSet()
+            database.userCardStateDao().upsertAll(
+                cards.filterNot { it.id in knownIds }.map { card ->
+                    UserCardStateEntity(userId, card.id, deckId, difficulty = card.globalDifficulty, dueAt = now, updatedAt = now)
+                },
+            )
+        }
+        return localDecks(userId).first { it.deck.id == deckId }
     }
 
     suspend fun createSync(): DeltaSyncRepository {

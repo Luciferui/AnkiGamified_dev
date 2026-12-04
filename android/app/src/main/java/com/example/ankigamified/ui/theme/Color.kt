@@ -2,10 +2,17 @@ package com.example.ankigamified.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val Purple80 = Color(0xFFD0BCFF)
-val PurpleGrey80 = Color(0xFFCCC2DC)
-val Pink80 = Color(0xFFEFB8C8)
+val DuoGreen = Color(0xFF58CC02)
+val DuoGreenEdge = Color(0xFF46A302)
+val DuoBlue = Color(0xFF1CB0F6)
+val DuoBlueEdge = Color(0xFF1899D6)
+val DuoGold = Color(0xFFFFC800)
+val DuoGoldEdge = Color(0xFFE5A400)
+val DuoOrange = Color(0xFFFF9600)
+val DuoPurple = Color(0xFFCE82FF)
+val DuoRed = Color(0xFFFF4B4B)
 
-val Purple40 = Color(0xFF6650a4)
-val PurpleGrey40 = Color(0xFF625b71)
-val Pink40 = Color(0xFF7D5260)
+val DuoLightBackground = Color(0xFFFFFFFF)
+val DuoLightSurface = Color(0xFFF7F7F7)
+val DuoDarkBackground = Color(0xFF131F24)
+val DuoDarkSurface = Color(0xFF202F36)

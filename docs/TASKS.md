@@ -25,9 +25,9 @@
 
 ## Phase 5 — Refonte Duolingo & découverte sociale
 - [x] **T5.1 — RPC classement global et catalogue :** Ajouter `get_global_leaderboard`, `get_decks_catalog` et `join_deck_from_catalog` dans une migration, synchroniser le schéma et le contrat API, et couvrir permissions, métriques, recherche, tri et jointure idempotente avec pytest.
-- [ ] **T5.2 — Data Android pour catalogue et classement global :** Ajouter les DTO snake_case, RPC distantes et fonctions Repository offline-first pour lire le classement/catalogue et rejoindre un paquet en le mettant en cache localement.
-- [ ] **T5.3 — Design system Duolingo :** Définir les palettes clair/sombre et la typographie, puis créer DuoButton, DuoCard, DuoProgressBar et DuoStatPill.
-- [ ] **T5.4 — Navigation principale à trois onglets :** Séparer Mes paquets, Classements et Explorer des écrans immersifs, ajouter la barre inférieure emoji et gérer le retour Android.
-- [ ] **T5.5 — Écrans Mes paquets, détail et Explorer :** Refaire DecksScreen/DeckDetail, implémenter la recherche et la jointure catalogue, et ajouter les tests Explorer/navigation.
-- [ ] **T5.6 — Classements globaux et par paquet :** Ajouter sélection globale/par paquet, métriques triables et podium, avec ViewModel et tests adaptés.
-- [ ] **T5.7 — Harmonisation Auth, révision, édition et import :** Appliquer les composants Duolingo aux écrans restants et compléter les tests UI Robolectric sans modifier FSRS ni CardWebView.
+- [x] **T5.2 — Data Android pour catalogue et classement global :** Ajouter les DTO snake_case, RPC distantes et fonctions Repository offline-first pour lire le classement/catalogue et rejoindre un paquet en le mettant en cache localement.
+- [x] **T5.3 — Design system Duolingo :** Définir les palettes clair/sombre et la typographie, puis créer DuoButton, DuoCard, DuoProgressBar et DuoStatPill.
+- [x] **T5.4 — Navigation principale à trois onglets :** Séparer Mes paquets, Classements et Explorer des écrans immersifs, ajouter la barre inférieure emoji et gérer le retour Android.
+- [x] **T5.5 — Écrans Mes paquets, détail et Explorer :** Refaire DecksScreen/DeckDetail, implémenter la recherche et la jointure catalogue, et ajouter les tests Explorer/navigation.
+- [x] **T5.6 — Classements globaux et par paquet :** Ajouter sélection globale/par paquet, métriques triables et podium, avec ViewModel et tests adaptés.
+- [x] **T5.7 — Harmonisation Auth, révision, édition et import :** Appliquer les composants Duolingo aux écrans restants et compléter les tests UI Robolectric sans modifier FSRS ni CardWebView.

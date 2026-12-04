@@ -22,7 +22,10 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -41,6 +44,51 @@ class DeltaSyncRepositoryTest {
     private val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
 
     @After fun closeDb() = database.close()
+
+    @Test fun catalogRpcDtosDecodeSnakeCaseAndCatalogJoinCachesDeckAndCardsInRoom() = runBlocking {
+        val requests = mutableListOf<String>()
+        val catalogJson = """[{"id":"catalog-deck","title":"Biology","description":"Cells","owner_id":"owner","owner_username":"Mina","member_count":7,"card_count":2,"is_member":false,"created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T11:00:00Z"}]"""
+        val cardJson = """[{"id":"catalog-card","deck_id":"catalog-deck","author_id":"owner","anki_note_guid":null,"card_type":"basic","front_json":{"text":"Q"},"back_json":{"text":"A"},"tags":[],"global_difficulty":6.2,"total_reviews":3,"status":"active","version":1,"created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T11:00:00Z"}]"""
+        val http = HttpClient(MockEngine { request ->
+            requests += request.url.encodedPath
+            val body = when (request.url.encodedPath) {
+                "/rest/v1/rpc/get_decks_catalog" -> catalogJson
+                "/rest/v1/rpc/join_deck_from_catalog" -> "true"
+                "/rest/v1/cards" -> cardJson
+                "/rest/v1/user_card_states" -> "[]"
+                else -> error("Unexpected request ${request.url.encodedPath}")
+            }
+            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }) {
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+        }
+        try {
+            val remote = SupabaseRemoteDataSource(SupabaseConfig("https://example.test", "anon") { "jwt" }, http)
+            val catalog = remote.decksCatalog("bio").single()
+            assertEquals("Mina", catalog.ownerUsername)
+            assertEquals(7L, catalog.memberCount)
+            assertEquals(2L, catalog.cardCount)
+            assertEquals(false, catalog.isMember)
+            val globalEntry = Json.decodeFromString<com.example.ankigamified.data.remote.GlobalLeaderboardEntry>(
+                """{"user_id":"u1","username":"Mina","avatar_url":null,"total_xp":321,"weighted_mastery_score":12.5,"mastered_cards_count":3,"total_cards_reviewed":5,"mature_retention_rate":0.9,"median_response_ms":1100,"current_streak":4,"longest_streak":8,"contribution_score":2,"decks_count":3}""",
+            )
+            assertEquals(321L, globalEntry.totalXp)
+            assertEquals(3L, globalEntry.decksCount)
+
+            val repository = AppRepository(context, database, remote, scheduleSyncWork = false)
+            val summary = repository.joinDeckFromCatalog("catalog-deck", "user-1")
+            assertEquals("catalog-deck", summary.deck.id)
+            assertEquals("member", database.deckMemberDao().get("catalog-deck", "user-1")?.role)
+            assertEquals("Q", database.cardDao().get("catalog-card")?.let { Json.parseToJsonElement(it.frontJson).jsonObject["text"]?.jsonPrimitive?.content })
+            assertEquals(6.2, database.userCardStateDao().forCards("user-1", listOf("catalog-card")).single().difficulty, 0.0001)
+            assertEquals(
+                listOf("/rest/v1/rpc/get_decks_catalog", "/rest/v1/rpc/get_decks_catalog", "/rest/v1/rpc/join_deck_from_catalog", "/rest/v1/cards", "/rest/v1/user_card_states"),
+                requests,
+            )
+        } finally {
+            http.close()
+        }
+    }
 
     @Test fun offlineReviewsPushAndDeltaMergesCommunityDifficultyAndNewCard() = runBlocking {
         val deckId = "deck-1"

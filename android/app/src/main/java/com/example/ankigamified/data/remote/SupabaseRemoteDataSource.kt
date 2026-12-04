@@ -125,6 +125,37 @@ data class LeaderboardEntry(
 )
 
 @Serializable
+data class GlobalLeaderboardEntry(
+    @SerialName("user_id") val userId: String,
+    val username: String,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    @SerialName("total_xp") val totalXp: Long,
+    @SerialName("weighted_mastery_score") val weightedMasteryScore: Double,
+    @SerialName("mastered_cards_count") val masteredCardsCount: Long,
+    @SerialName("total_cards_reviewed") val totalCardsReviewed: Long,
+    @SerialName("mature_retention_rate") val matureRetentionRate: Double? = null,
+    @SerialName("median_response_ms") val medianResponseMs: Double,
+    @SerialName("current_streak") val currentStreak: Int,
+    @SerialName("longest_streak") val longestStreak: Int,
+    @SerialName("contribution_score") val contributionScore: Long,
+    @SerialName("decks_count") val decksCount: Long,
+)
+
+@Serializable
+data class CatalogDeckDto(
+    val id: String,
+    val title: String,
+    val description: String = "",
+    @SerialName("owner_id") val ownerId: String,
+    @SerialName("owner_username") val ownerUsername: String,
+    @SerialName("member_count") val memberCount: Long,
+    @SerialName("card_count") val cardCount: Long,
+    @SerialName("is_member") val isMember: Boolean,
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("updated_at") val updatedAt: String,
+)
+
+@Serializable
 data class AuthUserDto(val id: String, val email: String? = null)
 
 @Serializable
@@ -289,6 +320,21 @@ class SupabaseRemoteDataSource(
     }.body()
 
     suspend fun leaderboard(deckId: String): List<LeaderboardEntry> = client.post("$root/rest/v1/rpc/get_deck_leaderboard") {
+        contentType(ContentType.Application.Json)
+        setBody(mapOf("p_deck_id" to deckId))
+    }.body()
+
+    suspend fun globalLeaderboard(): List<GlobalLeaderboardEntry> = client.post("$root/rest/v1/rpc/get_global_leaderboard") {
+        contentType(ContentType.Application.Json)
+        setBody(emptyMap<String, String>())
+    }.body()
+
+    suspend fun decksCatalog(search: String? = null): List<CatalogDeckDto> = client.post("$root/rest/v1/rpc/get_decks_catalog") {
+        contentType(ContentType.Application.Json)
+        setBody(mapOf("p_search" to search))
+    }.body()
+
+    suspend fun joinDeckById(deckId: String): Boolean = client.post("$root/rest/v1/rpc/join_deck_from_catalog") {
         contentType(ContentType.Application.Json)
         setBody(mapOf("p_deck_id" to deckId))
     }.body()
