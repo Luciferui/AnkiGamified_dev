@@ -10,8 +10,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import com.example.ankigamified.domain.fsrs.MemoryState
 import com.example.ankigamified.domain.fsrs.ReviewRating
+import com.example.ankigamified.data.AnswerField
 import com.example.ankigamified.ui.screens.CardEditorScreen
 import com.example.ankigamified.ui.screens.CardHtmlDocumentBuilder
 import com.example.ankigamified.ui.screens.ReviewScreen
@@ -137,6 +140,7 @@ class ReviewAndEditorUiTest {
         }
 
         compose.onNodeWithText("Recto").performTextInput("Question collaborative")
+        compose.onNodeWithText("Ajouter une carte").performTouchInput { swipeUp() }
         compose.onNodeWithText("Verso / explication").performTextInput("Answer collaborative")
         compose.onNodeWithText("Enregistrer la carte").performClick()
         compose.waitForIdle()
@@ -144,6 +148,54 @@ class ReviewAndEditorUiTest {
         assertEquals("Question collaborative", createdFront)
         assertEquals("Answer collaborative", createdBack)
         assertEquals(1, savedCount)
+    }
+
+    @Test fun editorShowsNewModelsMultipleFieldsAndSideBySidePreviewContent() {
+        var state by mutableStateOf(CardEditorUiState(deckId = "deck", type = "multiple", front = "Associez les capitales"))
+        compose.setContent {
+            MaterialTheme {
+                CardEditorScreen(state, onEvent = { event -> state = when (event) {
+                    is CardEditorUiEvent.FieldLabelChanged -> state.copy(answerFields = state.answerFields.map { if (it.id == event.id) it.copy(label = event.value) else it })
+                    is CardEditorUiEvent.FieldAnswerChanged -> state.copy(answerFields = state.answerFields.map { if (it.id == event.id) it.copy(answer = event.value) else it })
+                    is CardEditorUiEvent.TypeChanged -> state.copy(type = event.value)
+                    else -> state
+                } }, onSaved = {})
+            }
+        }
+        compose.onNodeWithText("Réponses multiples").assertIsDisplayed()
+        compose.onNodeWithText("Associez les capitales").assertIsDisplayed()
+        compose.onNodeWithText("Réponse audio").performClick()
+        assertEquals("audio", state.type)
+    }
+
+    @Test fun multipleReviewRendersAllInputsAndRevealsAnswersByLabel() {
+        val card = sampleCard("multiple", "Associez", "").copy(
+            cardType = "multiple", frontText = "Associez les capitales",
+            multipleFields = listOf("fr" to "France", "it" to "Italie"),
+            multipleAnswers = listOf("France" to "Paris", "Italie" to "Rome"),
+        )
+        var state by mutableStateOf(ReviewUiState(deckId = "deck", cards = listOf(card), totalCards = 1))
+        compose.setContent { MaterialTheme { ReviewScreen(state, onEvent = { if (it == ReviewUiEvent.Flip) state = state.copy(showingAnswer = true) }) } }
+        compose.onNodeWithText("France").assertIsDisplayed()
+        compose.onNodeWithText("Italie").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Afficher la réponse").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        compose.onNodeWithText("France : Paris").assertIsDisplayed()
+        compose.onNodeWithText("Italie : Rome").assertIsDisplayed()
+    }
+
+    @Test fun audioAndDrawingReviewExposeTemporaryCaptureControls() {
+        val audio = sampleCard("audio", "Répétez", "bonjour").copy(cardType = "audio", frontText = "Répétez bonjour")
+        var state by mutableStateOf(ReviewUiState(deckId = "deck", cards = listOf(audio), totalCards = 1))
+        compose.setContent { MaterialTheme { ReviewScreen(state, onEvent = {}) } }
+        compose.onNodeWithText("Enregistrez votre réponse vocale. Elle reste temporaire sur cet appareil.").assertIsDisplayed()
+        compose.onNodeWithText("Enregistrer").performScrollTo().assertIsDisplayed()
+        val drawing = sampleCard("drawing", "Dessinez", "modèle").copy(cardType = "drawing", frontText = "Dessinez un triangle")
+        state = ReviewUiState(deckId = "deck", cards = listOf(drawing), totalCards = 1)
+        compose.waitForIdle()
+        compose.onNodeWithText("Annuler").assertIsDisplayed()
+        compose.onNodeWithText("Effacer").assertIsDisplayed()
     }
 
     @Test fun htmlCardRendersFormattedContentAndNeverDisplaysRawHtmlCode() {

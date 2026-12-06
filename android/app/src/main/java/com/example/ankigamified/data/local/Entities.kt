@@ -148,6 +148,7 @@ data class LocalMediaEntity(
 data class DueCardRow(
     val cardId: String,
     val deckId: String,
+    val cardType: String,
     val frontJson: String,
     val backJson: String,
     val globalDifficulty: Double,

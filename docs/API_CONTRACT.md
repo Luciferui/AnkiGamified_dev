@@ -212,6 +212,56 @@ Les trois RPC sont en `SECURITY DEFINER` et accordées à `authenticated` et `se
 
 ```
 
+Les valeurs acceptées par `card_type` sont `basic`, `cloze`, `multiple`, `audio` et `drawing`. `front_json` et `back_json` restent des enveloppes JSONB. Les anciens contenus `basic`/`cloze` (notamment `text`, `html`, `media`, `css` et `type_answer`) restent valides sans migration des lignes existantes. Pour les nouveaux contenus structurés, `schema_version` vaut `1`.
+
+**Réponses multiples — réponses attendues uniquement dans le verso :**
+
+```json
+{
+  "card_type": "multiple",
+  "front_json": {
+    "schema_version": 1,
+    "text": "Nommez les planètes telluriques.",
+    "html": "Nommez les planètes telluriques.",
+    "fields": [
+      { "id": "f1", "label": "Planète 1" },
+      { "id": "f2", "label": "Planète 2" }
+    ],
+    "media": []
+  },
+  "back_json": {
+    "schema_version": 1,
+    "text": "Planète 1: Mercure\nPlanète 2: Vénus",
+    "html": "<b>Planète 1:</b> Mercure<br><b>Planète 2:</b> Vénus",
+    "answers": [
+      { "field_id": "f1", "answer": "Mercure" },
+      { "field_id": "f2", "answer": "Vénus" }
+    ],
+    "media": []
+  }
+}
+```
+
+**Réponse audio :** la référence est facultative; l’enregistrement produit par l’apprenant est temporaire et n’est ni stocké dans la carte ni transmis dans `review_logs`/`sync_delta`.
+
+```json
+{
+  "card_type": "audio",
+  "front_json": { "schema_version": 1, "text": "Prononcez 'bonjour'.", "html": "Prononcez 'bonjour'.", "media": [] },
+  "back_json": { "schema_version": 1, "text": "bonjour", "html": "bonjour", "media": ["<sha256>.mp3"] }
+}
+```
+
+**Dessin :** l’image de référence est facultative; les tracés de révision restent temporaires sur l’appareil.
+
+```json
+{
+  "card_type": "drawing",
+  "front_json": { "schema_version": 1, "text": "Dessinez un triangle rectangle.", "html": "Dessinez un triangle rectangle.", "media": [] },
+  "back_json": { "schema_version": 1, "text": "Comparer avec le modèle.", "html": "Comparer avec le modèle.", "media": ["<sha256>.png"] }
+}
+```
+
 ### `POST /rest/v1/card_flags` (Signaler une carte erronée)
 
 ```json

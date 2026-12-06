@@ -44,14 +44,14 @@ interface UserCardStateDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertAll(states: List<UserCardStateEntity>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(state: UserCardStateEntity)
     @Query("SELECT * FROM user_card_states WHERE user_id = :userId AND card_id IN (:cardIds)") suspend fun forCards(userId: String, cardIds: List<String>): List<UserCardStateEntity>
-    @Query("""SELECT c.id AS cardId, c.deck_id AS deckId, c.front_json AS frontJson, c.back_json AS backJson,
+    @Query("""SELECT c.id AS cardId, c.deck_id AS deckId, c.card_type AS cardType, c.front_json AS frontJson, c.back_json AS backJson,
         c.global_difficulty AS globalDifficulty, COALESCE(u.state, 'new') AS state, COALESCE(u.stability, 0.0) AS stability,
         COALESCE(u.difficulty, c.global_difficulty) AS difficulty, COALESCE(u.reps, 0) AS reps, COALESCE(u.due_at, 0) AS dueAt
         FROM cards c LEFT JOIN user_card_states u ON u.card_id = c.id AND u.user_id = :userId
         WHERE c.deck_id = :deckId AND COALESCE(u.due_at, 0) <= :now AND c.status = 'active'
         ORDER BY COALESCE(u.due_at, 0) ASC, COALESCE(u.stability, 0.0) ASC, c.global_difficulty DESC""")
     suspend fun dueQueue(userId: String, deckId: String, now: Long): List<DueCardRow>
-    @Query("""SELECT c.id AS cardId, c.deck_id AS deckId, c.front_json AS frontJson, c.back_json AS backJson,
+    @Query("""SELECT c.id AS cardId, c.deck_id AS deckId, c.card_type AS cardType, c.front_json AS frontJson, c.back_json AS backJson,
         c.global_difficulty AS globalDifficulty, COALESCE(u.state, 'new') AS state, COALESCE(u.stability, 0.0) AS stability,
         COALESCE(u.difficulty, c.global_difficulty) AS difficulty, COALESCE(u.reps, 0) AS reps, COALESCE(u.due_at, 0) AS dueAt
         FROM cards c LEFT JOIN user_card_states u ON u.card_id = c.id AND u.user_id = :userId

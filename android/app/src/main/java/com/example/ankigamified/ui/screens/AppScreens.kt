@@ -3,6 +3,8 @@ package com.example.ankigamified.ui.screens
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.content.pm.PackageManager
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
@@ -99,6 +101,14 @@ import androidx.compose.ui.unit.sp
 import androidx.core.text.HtmlCompat
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.window.Dialog
 import com.example.ankigamified.data.DeckSummary
 import com.example.ankigamified.data.local.CardEntity
@@ -374,7 +384,9 @@ fun ReviewScreen(state: ReviewUiState, onEvent: (ReviewUiEvent) -> Unit, onBack:
                     }
                 }
                 card != null -> {
-                    CardFace(card, state.showingAnswer, Modifier.fillMaxWidth().weight(1f))
+                    key(card.id) {
+                        CardFace(card, state.showingAnswer, Modifier.fillMaxWidth().weight(1f))
+                    }
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("${card.memory.state.name.lowercase().replaceFirstChar(Char::uppercase)} · D_global ${"%.1f".format(card.globalDifficulty)}/10", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         TextButton(onClick = { onEvent(ReviewUiEvent.OpenFlag) }) { Text("Signaler / corriger") }
@@ -418,9 +430,30 @@ private fun CardFace(card: ReviewCardUi, showingAnswer: Boolean, modifier: Modif
         colors = CardDefaults.cardColors(containerColor = if (back) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
     ) {
-        Column(Modifier.fillMaxSize().padding(22.dp).graphicsLayer { if (back) rotationY = 180f }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Column(Modifier.fillMaxSize().padding(22.dp).graphicsLayer { if (back) rotationY = 180f }.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Text(if (back) "RÉPONSE" else "CARTE", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(14.dp))
+            if (card.cardType == "multiple") {
+                if (!back) {
+                    Text(card.frontText, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                    card.multipleFields.forEach { (id, label) ->
+                        var answer by remember(card.id, id) { mutableStateOf("") }
+                        OutlinedTextField(answer, { answer = it }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text(label) }, singleLine = true)
+                    }
+                } else card.multipleAnswers.forEach { (label, answer) ->
+                    Text("$label : $answer", modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                }
+            } else if (card.cardType == "audio") {
+                Text(card.frontText, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                if (!back) AudioAnswerControl()
+                else Text(card.backText.ifBlank { "Comparez votre réponse vocale." }, modifier = Modifier.padding(top = 12.dp), textAlign = TextAlign.Center)
+                if (back && card.media.isNotEmpty()) MediaRow(card.media)
+            } else if (card.cardType == "drawing") {
+                Text(card.frontText, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                if (!back) DrawingAnswerCanvas()
+                else Text(card.backText.ifBlank { "Comparez votre dessin." }, modifier = Modifier.padding(top = 12.dp), textAlign = TextAlign.Center)
+                if (back && card.media.isNotEmpty()) MediaRow(card.media)
+            } else {
             if (isRobolectricEnvironment()) {
                 RichCardText(html, Modifier.fillMaxWidth())
             } else {
@@ -463,6 +496,7 @@ private fun CardFace(card: ReviewCardUi, showingAnswer: Boolean, modifier: Modif
                 Spacer(Modifier.height(16.dp))
                 MediaRow(extraMedia)
             }
+            }
         }
     }
     zoomedImage?.let { image ->
@@ -472,6 +506,90 @@ private fun CardFace(card: ReviewCardUi, showingAnswer: Boolean, modifier: Modif
                 contentDescription = "Image agrandie",
                 modifier = Modifier.fillMaxWidth().clickable { zoomedImage = null },
             )
+        }
+    }
+}
+
+@Composable
+private fun AudioAnswerControl() {
+    val context = LocalContext.current
+    val recorder = remember { mutableStateOf<MediaRecorder?>(null) }
+    val player = remember { mutableStateOf<MediaPlayer?>(null) }
+    var file by remember { mutableStateOf<File?>(null) }
+    var recording by remember { mutableStateOf(false) }
+    var permissionDenied by remember { mutableStateOf(false) }
+    fun start() {
+        runCatching {
+            file?.delete()
+            val temp = File(context.cacheDir, "review-${java.util.UUID.randomUUID()}.m4a")
+            val active = if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+            active.setAudioSource(MediaRecorder.AudioSource.MIC)
+            active.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            active.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            active.setOutputFile(temp.absolutePath); active.prepare(); active.start()
+            recorder.value = active; file = temp; recording = true
+        }.onFailure { permissionDenied = true }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        permissionDenied = !granted
+        if (granted) start()
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            runCatching { recorder.value?.stop() }; recorder.value?.release(); recorder.value = null
+            player.value?.release(); player.value = null
+            file?.delete()
+        }
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(12.dp)) {
+        Text("Enregistrez votre réponse vocale. Elle reste temporaire sur cet appareil.", textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                if (recording) {
+                    runCatching { recorder.value?.stop() }; recorder.value?.release(); recorder.value = null; recording = false
+                } else if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
+                else permission.launch(android.Manifest.permission.RECORD_AUDIO)
+            }) { Text(if (recording) "Arrêter" else if (file == null) "Enregistrer" else "Réenregistrer") }
+            if (!recording && file != null) OutlinedButton(onClick = {
+                player.value?.release()
+                player.value = MediaPlayer().apply {
+                    setDataSource(file!!.absolutePath)
+                    setOnCompletionListener { it.release(); player.value = null }
+                    prepare(); start()
+                }
+            }) { Text("Réécouter") }
+        }
+        if (permissionDenied) Text("Autorisez le microphone pour enregistrer.", color = MaterialTheme.colorScheme.error)
+    }
+}
+
+@Composable
+private fun DrawingAnswerCanvas() {
+    var strokes by remember { mutableStateOf<List<List<Offset>>>(emptyList()) }
+    var currentStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalAlignment = Alignment.End) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { strokes = strokes.dropLast(1); currentStroke = emptyList() }, enabled = strokes.isNotEmpty()) { Text("Annuler") }
+            TextButton(onClick = { strokes = emptyList(); currentStroke = emptyList() }, enabled = strokes.isNotEmpty() || currentStroke.isNotEmpty()) { Text("Effacer") }
+        }
+        Canvas(
+            Modifier.fillMaxWidth().height(230.dp).background(Color.White, RoundedCornerShape(14.dp))
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragStart = { currentStroke = listOf(it) },
+                        onDrag = { change, _ -> currentStroke = currentStroke + change.position },
+                        onDragEnd = { if (currentStroke.isNotEmpty()) strokes = strokes + listOf(currentStroke); currentStroke = emptyList() },
+                    )
+                }
+                .pointerInput(Unit) { detectTapGestures(onTap = { strokes = strokes + listOf(listOf(it, it + Offset(.5f, .5f))) }) },
+        ) {
+            (strokes + listOf(currentStroke).filter { it.isNotEmpty() }).forEach { points ->
+                if (points.size == 1) drawCircle(Color.Black, radius = 3.dp.toPx(), center = points.first())
+                else {
+                    val path = Path().apply { moveTo(points.first().x, points.first().y); points.drop(1).forEach { lineTo(it.x, it.y) } }
+                    drawPath(path, Color.Black, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round))
+                }
+            }
         }
     }
 }
@@ -517,7 +635,7 @@ private fun MediaRow(media: List<String>) {
             val bitmap = remember(file.absolutePath) { if (file.exists() && file.extension.lowercase() in setOf("png", "jpg", "jpeg", "webp", "gif")) BitmapFactory.decodeFile(file.path) else null }
             if (bitmap != null) {
                 Image(bitmap.asImageBitmap(), contentDescription = "Image de la carte", modifier = Modifier.size(100.dp).clip(RoundedCornerShape(12.dp)).clickable { zoomed = bitmap })
-            } else if (name.substringAfterLast('.', "").lowercase() in setOf("mp3", "wav", "ogg", "m4a", "aac")) {
+            } else if (name.substringAfterLast('.', "").lowercase() in setOf("mp3", "mpeg", "mp4", "wav", "ogg", "oga", "m4a", "aac", "webm", "3gp", "opus")) {
                 AssistChip(onClick = {
                     if (file.exists()) runCatching {
                         MediaPlayer().apply { setDataSource(file.path); setOnPreparedListener { it.start() }; prepareAsync() }
@@ -598,24 +716,57 @@ fun CardEditorScreen(state: CardEditorUiState, onEvent: (CardEditorUiEvent) -> U
                 Text("Elle est enregistrée immédiatement sur cet appareil, puis synchronisée avec le groupe.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf("basic" to "Basic", "cloze" to "Cloze").forEach { (value, label) ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Modèle de carte", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("basic" to "Basic · recto/verso", "cloze" to "Cloze", "multiple" to "Réponses multiples", "audio" to "Réponse audio", "drawing" to "Dessin").forEach { (value, label) ->
                         if (state.type == value) Button(onClick = { onEvent(CardEditorUiEvent.TypeChanged(value)) }) { Text(label) }
                         else OutlinedButton(onClick = { onEvent(CardEditorUiEvent.TypeChanged(value)) }) { Text(label) }
                     }
+                    }
                 }
             }
-            item { OutlinedTextField(state.front, { onEvent(CardEditorUiEvent.FrontChanged(it)) }, modifier = Modifier.fillMaxWidth(), label = { Text(if (state.type == "cloze") "Texte avec {{c1::réponse}}" else "Recto") }, minLines = 4) }
-            item { OutlinedTextField(state.back, { onEvent(CardEditorUiEvent.BackChanged(it)) }, modifier = Modifier.fillMaxWidth(), label = { Text("Verso / explication") }, minLines = 4) }
+            item { OutlinedTextField(state.front, { onEvent(CardEditorUiEvent.FrontChanged(it)) }, modifier = Modifier.fillMaxWidth(), label = { Text(when(state.type) { "cloze" -> "Texte avec {{c1::réponse}}"; "multiple" -> "Consigne"; "audio", "drawing" -> "Consigne"; else -> "Recto" }) }, minLines = 3) }
+            if (state.type == "multiple") {
+                itemsIndexed(state.answerFields, key = { _, field -> field.id }) { index, field ->
+                    DuoCard(Modifier.fillMaxWidth(), accent = DuoBlue) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Champ ${index + 1}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                            TextButton(onClick = { onEvent(CardEditorUiEvent.MoveField(field.id, -1)) }, enabled = index > 0) { Text("↑") }
+                            TextButton(onClick = { onEvent(CardEditorUiEvent.MoveField(field.id, 1)) }, enabled = index < state.answerFields.lastIndex) { Text("↓") }
+                            TextButton(onClick = { onEvent(CardEditorUiEvent.RemoveField(field.id)) }, enabled = state.answerFields.size > 2) { Text("Supprimer") }
+                        }
+                        OutlinedTextField(field.label, { onEvent(CardEditorUiEvent.FieldLabelChanged(field.id, it)) }, modifier = Modifier.fillMaxWidth(), label = { Text("Libellé du champ") }, singleLine = true)
+                        OutlinedTextField(field.answer, { onEvent(CardEditorUiEvent.FieldAnswerChanged(field.id, it)) }, modifier = Modifier.fillMaxWidth(), label = { Text("Réponse attendue (verso)") }, singleLine = true)
+                    }
+                }
+                item { OutlinedButton(onClick = { onEvent(CardEditorUiEvent.AddField) }) { Text("+ Ajouter un champ") } }
+            } else {
+                item { OutlinedTextField(state.back, { onEvent(CardEditorUiEvent.BackChanged(it)) }, modifier = Modifier.fillMaxWidth(), label = { Text("Verso / explication${if (state.type in listOf("audio", "drawing")) " (facultatif)" else ""}") }, minLines = 2) }
+            }
             item { OutlinedTextField(state.tags, { onEvent(CardEditorUiEvent.TagsChanged(it)) }, modifier = Modifier.fillMaxWidth(), label = { Text("Tags (séparés par des virgules)") }, singleLine = true) }
-            item {
+            if (state.type != "multiple") item {
                 Text("Médias", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (state.type == "audio") Text("Référence audio facultative. Vous pourrez enregistrer votre propre réponse pendant la révision.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (state.type == "drawing") Text("Image de référence facultative.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Galerie") }
-                    OutlinedButton(onClick = { camera.launch(null) }) { Text("Caméra") }
-                    OutlinedButton(onClick = { audioPicker.launch("audio/*") }) { Text("Ajouter un son") }
+                    if (state.type in listOf("basic", "cloze", "drawing")) OutlinedButton(onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text(if (state.type == "drawing") "Ajouter une image de référence" else "Galerie") }
+                    if (state.type in listOf("basic", "cloze")) OutlinedButton(onClick = { camera.launch(null) }) { Text("Caméra") }
+                    if (state.type in listOf("basic", "cloze", "audio")) OutlinedButton(onClick = { audioPicker.launch("audio/*") }) { Text(if (state.type == "audio") "Ajouter une référence audio" else "Ajouter un son") }
                 }
                 state.media.forEach { uri -> Text("• ${uri.lastPathSegment?.takeLast(28) ?: "média sélectionné"}", Modifier.clickable { onEvent(CardEditorUiEvent.MediaRemoved(uri)) }, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            item {
+                Text("Aperçu", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                DuoCard(Modifier.fillMaxWidth(), accent = DuoBlue) {
+                    Text("RECTO", style = MaterialTheme.typography.labelLarge, color = DuoBlue)
+                    Text(state.front.ifBlank { "Votre consigne apparaîtra ici." })
+                    if (state.type == "multiple") state.answerFields.forEachIndexed { index, field -> Text("${index + 1}. ${field.label.ifBlank { "Libellé" }}  ·  [saisie]") }
+                    Text("VERSO", style = MaterialTheme.typography.labelLarge, color = DuoGreen)
+                    if (state.type == "multiple") state.answerFields.forEach { field -> Text("${field.label.ifBlank { "Champ" }} : ${field.answer.ifBlank { "réponse attendue" }}") }
+                    else Text(state.back.ifBlank { if (state.type in listOf("audio", "drawing")) "Réponse libre" else "Votre réponse apparaîtra ici." })
+                    if (state.media.isNotEmpty()) Text("${state.media.size} média(s) associé(s)", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             item { state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) } }
         }

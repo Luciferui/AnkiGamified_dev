@@ -31,3 +31,6 @@
 - [x] **T5.5 — Écrans Mes paquets, détail et Explorer :** Refaire DecksScreen/DeckDetail, implémenter la recherche et la jointure catalogue, et ajouter les tests Explorer/navigation.
 - [x] **T5.6 — Classements globaux et par paquet :** Ajouter sélection globale/par paquet, métriques triables et podium, avec ViewModel et tests adaptés.
 - [x] **T5.7 — Harmonisation Auth, révision, édition et import :** Appliquer les composants Duolingo aux écrans restants et compléter les tests UI Robolectric sans modifier FSRS ni CardWebView.
+
+## Phase 6 — Nouveaux modèles de cartes
+- [x] **T6.1 — Modèles multiple, audio et dessin :** Ajouter la sérialisation versionnée, la création, l'aperçu et les contrôles de révision offline-first, étendre le contrat SQL/API et couvrir les parcours avec des tests ciblés.

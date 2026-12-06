@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS public.cards (
   deck_id UUID NOT NULL REFERENCES public.decks(id) ON DELETE CASCADE,
   author_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
   anki_note_guid TEXT,
-  card_type TEXT NOT NULL CHECK (card_type IN ('basic', 'cloze')) DEFAULT 'basic',
+  card_type TEXT NOT NULL CHECK (card_type IN ('basic', 'cloze', 'multiple', 'audio', 'drawing')) DEFAULT 'basic',
   -- Structure JSON attendue : {"text": "...", "html": "...", "media": ["<sha256>.mp3"]}
   front_json JSONB NOT NULL,
   back_json JSONB NOT NULL,
@@ -1079,3 +1079,10 @@ GRANT EXECUTE ON FUNCTION public.get_decks_catalog(TEXT) TO authenticated, servi
 
 REVOKE ALL ON FUNCTION public.join_deck_from_catalog(UUID) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.join_deck_from_catalog(UUID) TO authenticated, service_role;
+
+-- Source: backend/supabase/migrations/20261206000000_structured_card_types.sql
+-- Extend supported card templates without changing stored content envelopes.
+ALTER TABLE public.cards DROP CONSTRAINT IF EXISTS cards_card_type_check;
+ALTER TABLE public.cards
+  ADD CONSTRAINT cards_card_type_check
+  CHECK (card_type IN ('basic', 'cloze', 'multiple', 'audio', 'drawing'));

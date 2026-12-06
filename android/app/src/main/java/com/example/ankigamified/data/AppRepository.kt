@@ -66,6 +66,7 @@ data class CreatedCardInput(
     val back: String,
     val tags: List<String>,
     val mediaUris: List<Uri>,
+    val answerFields: List<AnswerField> = emptyList(),
 )
 
 enum class ApkgImportStage { EXTRACTING, DEDUPLICATING_MEDIA, INSERTING_ROOM, SYNCING, COMPLETED }
@@ -280,20 +281,30 @@ class AppRepository(
 
     suspend fun createCard(input: CreatedCardInput, userId: String): CardEntity {
         val mediaRefs = input.mediaUris.map { saveMedia(it) }
-        val front = contentJson(input.front, input.type, mediaRefs)
-        val back = contentJson(input.back, input.type, emptyList())
+        val type = input.type.lowercase()
+        val frontContent = when (type) {
+            "multiple" -> CardContentSchema.multipleFront(input.front, input.answerFields)
+            "audio", "drawing" -> CardContentSchema.textContent(input.front)
+            else -> legacyContent(input.front, type, mediaRefs)
+        }
+        val backContent = when (type) {
+            "multiple" -> CardContentSchema.multipleBack(input.answerFields)
+            "audio", "drawing" -> CardContentSchema.textContent(input.back, mediaRefs)
+            else -> legacyContent(input.back, type, emptyList())
+        }
+        require(type in setOf("basic", "cloze", "multiple", "audio", "drawing")) { "Modèle de carte inconnu" }
         val cardId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
         val card = CardEntity(
             id = cardId, deckId = input.deckId, authorId = userId, cardType = input.type.lowercase(),
-            frontJson = front, backJson = back, tagsJson = kotlinx.serialization.json.Json.encodeToString(input.tags),
+            frontJson = frontContent.toString(), backJson = backContent.toString(), tagsJson = kotlinx.serialization.json.Json.encodeToString(input.tags),
             globalDifficulty = 5.0, createdAt = now, updatedAt = now,
         )
         val payload = buildJsonObject {
             put("id", cardId); put("deck_id", input.deckId); put("author_id", userId)
             put("card_type", input.type.lowercase())
-            put("front_json", kotlinx.serialization.json.Json.parseToJsonElement(front))
-            put("back_json", kotlinx.serialization.json.Json.parseToJsonElement(back))
+            put("front_json", frontContent)
+            put("back_json", backContent)
             putJsonArray("tags") { input.tags.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
         }.toString()
         createSync().recordCardMutation(card, payload)
@@ -313,12 +324,12 @@ class AppRepository(
         return name
     }
 
-    private fun contentJson(value: String, cardType: String, media: List<String>) = buildJsonObject {
+    private fun legacyContent(value: String, cardType: String, media: List<String>) = buildJsonObject {
         val text = value.trim()
         put("text", text)
         put("html", if (cardType.equals("cloze", true)) text else text.replace("\n", "<br>"))
         putJsonArray("media") { media.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
-    }.toString()
+    }
 
     suspend fun reportCard(cardId: String, userId: String, reason: String) = remote.flagCard(CardFlagRequest(cardId, userId, reason))
 

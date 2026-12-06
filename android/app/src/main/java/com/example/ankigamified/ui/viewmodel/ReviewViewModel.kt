@@ -1,6 +1,7 @@
 package com.example.ankigamified.ui.viewmodel
 
 import com.example.ankigamified.data.AppRepository
+import com.example.ankigamified.data.CardContentSchema
 import com.example.ankigamified.data.remote.ReviewDto
 import com.example.ankigamified.domain.fsrs.CardReviewState
 import com.example.ankigamified.domain.fsrs.FsrsScheduler
@@ -19,18 +20,22 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.contentOrNull
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 data class ReviewCardUi(
     val id: String,
+    val cardType: String = "basic",
     val frontHtml: String,
     val backHtml: String,
     val frontText: String,
     val backText: String,
     val media: List<String>,
     val typeAnswer: String?,
+    val multipleFields: List<Pair<String, String>> = emptyList(),
+    val multipleAnswers: List<Pair<String, String>> = emptyList(),
     val frontCss: String? = null,
     val backCss: String? = null,
     val globalDifficulty: Double,
@@ -105,9 +110,11 @@ class ReviewViewModel(private val repository: AppRepository) : ViewModel() {
                     val front = parseContent(row.frontJson)
                     val back = parseContent(row.backJson)
                     ReviewCardUi(
-                        id = row.cardId, frontHtml = front.html, backHtml = back.html,
+                        id = row.cardId, cardType = row.cardType, frontHtml = front.html, backHtml = back.html,
                         frontText = front.text, backText = back.text, media = (front.media + back.media).distinct(),
                         typeAnswer = front.typeAnswer ?: back.typeAnswer,
+                        multipleFields = front.fields,
+                        multipleAnswers = CardContentSchema.multipleAnswers(front.raw, back.raw),
                         frontCss = front.css,
                         backCss = back.css ?: front.css,
                         globalDifficulty = row.globalDifficulty,
@@ -195,6 +202,12 @@ class ReviewViewModel(private val repository: AppRepository) : ViewModel() {
             media = obj["media"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList(),
             typeAnswer = obj["type_answer"]?.jsonPrimitive?.contentOrNull,
             css = obj["css"]?.jsonPrimitive?.contentOrNull,
+            fields = ((obj["fields"] as? kotlinx.serialization.json.JsonArray).orEmpty()).mapNotNull { item ->
+                val field = item as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                val id = field["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                (id to (field["label"]?.jsonPrimitive?.contentOrNull ?: id))
+            },
+            raw = obj,
         )
     }
 
@@ -204,6 +217,8 @@ class ReviewViewModel(private val repository: AppRepository) : ViewModel() {
         val media: List<String>,
         val typeAnswer: String?,
         val css: String?,
+        val fields: List<Pair<String, String>>,
+        val raw: JsonElement,
     )
 
     class Factory(private val repository: AppRepository) : ViewModelProvider.Factory {
