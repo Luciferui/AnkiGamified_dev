@@ -7,15 +7,19 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.plugins.auth.Auth
+import io.ktor.client.plugins.auth.authProviders
+import io.ktor.client.plugins.auth.providers.BearerAuthProvider
 import io.ktor.client.plugins.auth.providers.BearerTokens
 import io.ktor.client.plugins.auth.providers.bearer
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.get
+import io.ktor.client.request.delete
 import io.ktor.client.request.head
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.request.parameter
+import io.ktor.client.request.patch
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
@@ -28,7 +32,13 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.io.File
 
-data class SupabaseConfig(val url: String, val anonKey: String, val accessToken: suspend () -> String?)
+data class SupabaseConfig(
+    val url: String,
+    val anonKey: String,
+    val refreshToken: suspend () -> String? = { null },
+    val refreshTokens: suspend (BearerTokens) -> BearerTokens? = { null },
+    val accessToken: suspend () -> String? = { null },
+)
 
 @Serializable
 data class SyncDeltaRequest(
@@ -122,6 +132,7 @@ data class LeaderboardEntry(
     @SerialName("longest_streak") val longestStreak: Int,
     @SerialName("contribution_score") val contributionScore: Long,
     @SerialName("total_deck_xp") val totalDeckXp: Long,
+    @SerialName("overall_retention_rate") val overallRetentionRate: Double? = null,
 )
 
 @Serializable
@@ -139,6 +150,7 @@ data class GlobalLeaderboardEntry(
     @SerialName("longest_streak") val longestStreak: Int,
     @SerialName("contribution_score") val contributionScore: Long,
     @SerialName("decks_count") val decksCount: Long,
+    @SerialName("overall_retention_rate") val overallRetentionRate: Double? = null,
 )
 
 @Serializable
@@ -157,6 +169,15 @@ data class CatalogDeckDto(
 
 @Serializable
 data class AuthUserDto(val id: String, val email: String? = null)
+
+@Serializable
+data class ProfileDto(val id: String, val username: String)
+
+@Serializable
+data class ProfileUpsertDto(val id: String, val username: String)
+
+@Serializable
+data class ProfileUpdateDto(val username: String)
 
 @Serializable
 data class AuthSessionDto(
@@ -218,6 +239,13 @@ class SupabaseRemoteDataSource(
 ) {
     private val root = config.url.trimEnd('/')
 
+    /** Clears cached bearer tokens so account switches reload the active session tokens. */
+    fun clearAuthCache() {
+        client.authProviders.filterIsInstance<BearerAuthProvider>().forEach {
+            it.clearToken()
+        }
+    }
+
     suspend fun signIn(email: String, password: String): AuthSessionDto {
         val response = client.post("$root/auth/v1/token?grant_type=password") {
             contentType(ContentType.Application.Json)
@@ -236,12 +264,35 @@ class SupabaseRemoteDataSource(
         return response.body()
     }
 
-    fun googleAuthUrl(redirectUri: String): String =
-        "$root/auth/v1/authorize?provider=google&redirect_to=${java.net.URLEncoder.encode(redirectUri, Charsets.UTF_8.name())}"
-
-    suspend fun currentUser(accessToken: String): AuthUserDto = client.get("$root/auth/v1/user") {
+    suspend fun profile(userId: String, accessToken: String): ProfileDto? = client.get("$root/rest/v1/profiles") {
         header(HttpHeaders.Authorization, "Bearer $accessToken")
-    }.body()
+        parameter("select", "id,username")
+        parameter("id", "eq.$userId")
+    }.body<List<ProfileDto>>().firstOrNull()
+
+    suspend fun saveProfile(userId: String, username: String, accessToken: String): ProfileDto {
+        val response = client.post("$root/rest/v1/profiles") {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            header("Prefer", "resolution=merge-duplicates,return=representation")
+            contentType(ContentType.Application.Json)
+            setBody(ProfileUpsertDto(userId, username))
+        }
+        check(response.status.isSuccess()) { "Impossible d’enregistrer le pseudo : ${response.status}" }
+        return response.body<List<ProfileDto>>().first()
+    }
+
+    suspend fun updateProfile(userId: String, username: String, accessToken: String): ProfileDto {
+        val response = client.patch("$root/rest/v1/profiles") {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            header("Prefer", "return=representation")
+            parameter("id", "eq.$userId")
+            contentType(ContentType.Application.Json)
+            setBody(ProfileUpdateDto(username))
+        }
+        check(response.status.isSuccess()) { "Impossible de modifier le pseudo : ${response.status}" }
+        return response.body<List<ProfileDto>>().firstOrNull()
+            ?: error("Profil introuvable pour cet utilisateur")
+    }
 
     suspend fun decksForUser(userId: String): List<DeckDto> {
         val memberships: List<DeckMemberDto> = client.get("$root/rest/v1/deck_members") {
@@ -292,6 +343,21 @@ class SupabaseRemoteDataSource(
         }
         check(response.status.isSuccess()) { "Joining deck failed: ${response.status}" }
         return deck
+    }
+
+    suspend fun leaveDeck(deckId: String, userId: String) {
+        val response = client.delete("$root/rest/v1/deck_members") {
+            parameter("deck_id", "eq.$deckId")
+            parameter("user_id", "eq.$userId")
+        }
+        check(response.status.isSuccess()) { "Impossible de quitter ce paquet: ${response.status}" }
+    }
+
+    suspend fun deleteDeck(deckId: String) {
+        val response = client.delete("$root/rest/v1/decks") {
+            parameter("id", "eq.$deckId")
+        }
+        check(response.status.isSuccess()) { "Impossible de supprimer ce paquet: ${response.status}" }
     }
 
     suspend fun cardsForDeck(deckId: String): List<CardDto> = client.get("$root/rest/v1/cards") {
@@ -379,13 +445,51 @@ class SupabaseRemoteDataSource(
     }
 
     companion object {
+        fun sessionConfig(context: android.content.Context, url: String, anonKey: String): SupabaseConfig {
+            val store = SupabaseSessionTokenStore(context)
+            return SupabaseConfig(
+                url = url,
+                anonKey = anonKey,
+                accessToken = store::accessToken,
+                refreshToken = store::refreshToken,
+                refreshTokens = { old ->
+                    store.refresh(old) { refreshToken -> refreshSessionWithoutSession(url, anonKey, refreshToken) }
+                },
+            )
+        }
+
+        private suspend fun refreshSessionWithoutSession(url: String, anonKey: String, refreshToken: String): AuthSessionDto {
+            val refreshClient = HttpClient(Android) {
+                expectSuccess = true
+                install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; explicitNulls = false }) }
+                install(HttpTimeout) { requestTimeoutMillis = 30_000; connectTimeoutMillis = 15_000; socketTimeoutMillis = 30_000 }
+                defaultRequest { header("apikey", anonKey) }
+            }
+            return try {
+                refreshClient.post("${url.trimEnd('/')}/auth/v1/token?grant_type=refresh_token") {
+                    contentType(ContentType.Application.Json)
+                    setBody(mapOf("refresh_token" to refreshToken))
+                }.body()
+            } finally {
+                refreshClient.close()
+            }
+        }
+
         fun createClient(config: SupabaseConfig): HttpClient = HttpClient(Android) {
             expectSuccess = true
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; explicitNulls = false }) }
             install(HttpTimeout) { requestTimeoutMillis = 60_000; connectTimeoutMillis = 15_000; socketTimeoutMillis = 60_000 }
             install(Auth) {
                 bearer {
-                    loadTokens { config.accessToken()?.let { BearerTokens(it, "") } }
+                    loadTokens {
+                        val accessToken = config.accessToken()
+                        val refreshToken = config.refreshToken()
+                        accessToken?.let { BearerTokens(it, refreshToken.orEmpty()) }
+                    }
+                    refreshTokens {
+                        val old = oldTokens ?: return@refreshTokens null
+                        config.refreshTokens(old)
+                    }
                     sendWithoutRequest { request -> request.url.host == config.url.substringAfter("://").substringBefore('/') }
                 }
             }

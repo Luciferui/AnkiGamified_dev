@@ -160,3 +160,10 @@ data class DueCardRow(
 )
 
 data class DeckLocalStats(val totalCards: Int, val dueCards: Int, val newCards: Int, val reviewedCards: Int, val flaggedCards: Int)
+
+data class DeckCardTypeCounts(
+    val newCount: Int,
+    val learningCount: Int,
+    val reviewCount: Int,
+    val relearningCount: Int,
+)

@@ -34,3 +34,7 @@
 
 ## Phase 6 — Nouveaux modèles de cartes
 - [x] **T6.1 — Modèles multiple, audio et dessin :** Ajouter la sérialisation versionnée, la création, l'aperçu et les contrôles de révision offline-first, étendre le contrat SQL/API et couvrir les parcours avec des tests ciblés.
+- [x] **T6.2 — Quota de nouvelles cartes et révisions anticipées :** Limiter le quota journalier aux seules nouvelles cartes, permettre de poursuivre avec les cartes déjà vues et proposer la révision anticipée après épuisement des nouvelles cartes autorisées.
+- [x] **T6.3 — Compteur et progression du paquet :** Afficher dans le bouton le nombre exact de cartes dues et de nouvelles cartes autorisées aujourd'hui, et segmenter la progression selon les quatre états FSRS.
+- [x] **T6.4 — Conserver la longueur de progression du deck :** Limiter les segments colorés de la barre aux proportions de progression déjà affichées avant le découpage par état.
+- [x] **T6.5 — Aligner le segment rouge sur les cartes à réapprendre :** Associer le rouge à l'état FSRS `relearning` produit par une réponse « À revoir », et vérifier les couleurs des compteurs d'états.

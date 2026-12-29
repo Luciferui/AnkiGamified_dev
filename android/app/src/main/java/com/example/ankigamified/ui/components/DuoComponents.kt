@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ankigamified.ui.theme.DuoBlue
@@ -55,6 +56,8 @@ fun DuoButton(
     enabled: Boolean = true,
     color: Color = DuoGreen,
     edgeColor: Color = DuoGreenEdge,
+    compact: Boolean = false,
+    singleLine: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -66,10 +69,18 @@ fun DuoButton(
         shape = RoundedCornerShape(16.dp),
         color = if (enabled) edgeColor else MaterialTheme.colorScheme.outline,
         contentColor = Color.White,
-        modifier = modifier.heightIn(min = 52.dp).graphicsLayer { scaleX = scale; scaleY = scale },
+        modifier = modifier.heightIn(min = if (compact) 40.dp else 52.dp).graphicsLayer { scaleX = scale; scaleY = scale },
     ) {
         Box(Modifier.fillMaxWidth().padding(bottom = 4.dp).clip(RoundedCornerShape(14.dp)).background(if (enabled) color else MaterialTheme.colorScheme.outlineVariant), contentAlignment = Alignment.Center) {
-            Text(text, Modifier.padding(horizontal = 16.dp, vertical = 13.dp), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+            Text(
+                text = text,
+                modifier = Modifier.padding(horizontal = if (singleLine) 4.dp else 12.dp, vertical = if (compact) 7.dp else 13.dp),
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = if (singleLine) 10.sp else if (compact) 13.sp else 15.sp,
+                maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                softWrap = !singleLine,
+                overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip,
+            )
         }
     }
 }

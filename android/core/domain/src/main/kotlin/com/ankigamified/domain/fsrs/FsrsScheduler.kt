@@ -98,14 +98,28 @@ class FsrsScheduler(
         }
 
         val safeStability = nextStability.coerceAtLeast(MIN_STABILITY)
+        val isLearningStep = isNew || current.state == CardReviewState.LEARNING || current.state == CardReviewState.RELEARNING
         val nextMemory = MemoryState(
-            state = if (rating == ReviewRating.AGAIN) CardReviewState.RELEARNING else CardReviewState.REVIEW,
+            state = if (rating == ReviewRating.AGAIN || (isLearningStep && rating == ReviewRating.HARD)) {
+                CardReviewState.RELEARNING
+            } else {
+                CardReviewState.REVIEW
+            },
             stability = safeStability,
             difficulty = nextDifficulty.coerceIn(MIN_DIFFICULTY, MAX_DIFFICULTY),
             reps = current.reps + 1,
             lapses = current.lapses + if (rating == ReviewRating.AGAIN) 1 else 0,
         )
-        return ScheduledReview(nextMemory, retrievability, intervalFor(safeStability, targetRetention))
+        val fsrsInterval = intervalFor(safeStability, targetRetention)
+        // Anki-style single 10-minute learning step: Again restarts it and Hard
+        // repeats it at 1.5x. Good graduates to FSRS; Easy graduates immediately.
+        // The FSRS memory update is still recorded for every rating.
+        val scheduledInterval = when {
+            isLearningStep && rating == ReviewRating.AGAIN -> LEARNING_AGAIN_INTERVAL_DAYS
+            isLearningStep && rating == ReviewRating.HARD -> LEARNING_HARD_INTERVAL_DAYS
+            else -> fsrsInterval
+        }
+        return ScheduledReview(nextMemory, retrievability, scheduledInterval)
     }
 
     /** Returns the button preview intervals in rating order, before a response is recorded. */
@@ -153,6 +167,8 @@ class FsrsScheduler(
         const val FACTOR = 19.0 / 81.0
         const val DEFAULT_RETENTION = 0.90
         const val DEFAULT_MAX_INTERVAL_DAYS = 36_500.0
+        const val LEARNING_AGAIN_INTERVAL_DAYS = 10.0 / (24.0 * 60.0)
+        const val LEARNING_HARD_INTERVAL_DAYS = 15.0 / (24.0 * 60.0)
         const val MIN_DIFFICULTY = 1.0
         const val MAX_DIFFICULTY = 10.0
         const val MIN_STABILITY = 0.001

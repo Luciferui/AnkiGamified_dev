@@ -23,7 +23,6 @@ import com.example.ankigamified.data.remote.DeckCreateRequest
 import com.example.ankigamified.data.remote.DeckDto
 import com.example.ankigamified.data.remote.DeckMemberDto
 import com.example.ankigamified.data.remote.RemoteStateDto
-import com.example.ankigamified.data.remote.SupabaseConfig
 import com.example.ankigamified.data.remote.SupabaseRemoteDataSource
 import com.example.ankigamified.data.sync.DeltaSyncRepository
 import com.example.ankigamified.domain.fsrs.CardReviewState
@@ -36,15 +35,25 @@ import com.ankigamified.parser.AnkiParseStage
 import com.ankigamified.parser.toJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 
-data class AppSession(val userId: String, val email: String?, val accessToken: String, val refreshToken: String?)
+data class AppSession(val userId: String, val email: String?, val accessToken: String, val refreshToken: String?, val username: String? = null)
 
 data class DeckSummary(
     val deck: DeckEntity,
@@ -53,11 +62,22 @@ data class DeckSummary(
     val masteredCount: Int,
     val streak: Int,
     val pendingCount: Int,
+    val reviewableCount: Int = dueCount,
+    val newCardCount: Int = 0,
+    val learningCardCount: Int = 0,
+    val reviewCardCount: Int = 0,
+    val relearningCardCount: Int = 0,
 ) {
     val masteryProgress: Float get() = if (totalCards == 0) 0f else masteredCount.toFloat() / totalCards
 }
 
-data class ReviewCommit(val xp: Int, val combo: Int, val nextState: UserCardStateEntity)
+data class ReviewCommit(
+    val xp: Int,
+    val combo: Int,
+    val nextState: UserCardStateEntity,
+    val logId: String = "",
+    val previousState: UserCardStateEntity? = null,
+)
 
 data class CreatedCardInput(
     val deckId: String,
@@ -66,6 +86,14 @@ data class CreatedCardInput(
     val back: String,
     val tags: List<String>,
     val mediaUris: List<Uri>,
+    val answerFields: List<AnswerField> = emptyList(),
+)
+
+data class UpdatedCardInput(
+    val cardId: String,
+    val front: String,
+    val back: String,
+    val tags: List<String>,
     val answerFields: List<AnswerField> = emptyList(),
 )
 
@@ -93,43 +121,80 @@ class AppRepository(
     private val ankiParser: AnkiPackageParser = AnkiPackageParser(),
 ) : LeaderboardDataSource, ExploreDataSource {
     private val preferences = context.getSharedPreferences("supabase-session", Context.MODE_PRIVATE)
+    private val studyPreferences = context.getSharedPreferences("deck-study-settings", Context.MODE_PRIVATE)
 
     fun session(): AppSession? {
         val token = preferences.getString("access_token", null) ?: return null
         val userId = preferences.getString("user_id", null) ?: return null
-        return AppSession(userId, preferences.getString("email", null), token, preferences.getString("refresh_token", null))
+        return AppSession(userId, preferences.getString("email", null), token, preferences.getString("refresh_token", null), preferences.getString("username", null))
     }
 
     override fun currentUserId(): String? = session()?.userId
 
     suspend fun signIn(email: String, password: String): AppSession = saveSession(remote.signIn(email, password))
 
-    suspend fun signUp(email: String, password: String): AppSession = saveSession(remote.signUp(email, password))
-
-    fun googleAuthUrl(): String = remote.googleAuthUrl("ankigamified://auth/callback")
-
-    suspend fun acceptGoogleToken(accessToken: String): AppSession {
-        val user = remote.currentUser(accessToken)
-        val session = AppSession(user.id, user.email, accessToken, null)
-        persistSession(session)
-        return session
+    suspend fun signUp(email: String, password: String, username: String): AppSession {
+        val session = saveSession(remote.signUp(email, password))
+        return updateUsername(session, username)
     }
 
-    fun signOut() { preferences.edit().clear().apply() }
+    suspend fun refreshProfile(session: AppSession): AppSession {
+        val profile = remote.profile(session.userId, session.accessToken)
+        val updated = session.copy(username = profile?.username)
+        persistSession(updated)
+        return updated
+    }
 
-    private fun saveSession(value: AuthSessionDto): AppSession = AppSession(
-        userId = value.user.id,
-        email = value.user.email,
-        accessToken = value.accessToken,
-        refreshToken = value.refreshToken,
-    ).also(::persistSession)
+    suspend fun updateUsername(session: AppSession, username: String): AppSession {
+        val normalized = username.trim()
+        require(normalized.length in 2..32) { "Le pseudo doit contenir entre 2 et 32 caractères." }
+        val profile = try {
+            remote.updateProfile(session.userId, normalized, session.accessToken)
+        } catch (error: IllegalStateException) {
+            if (error.message?.contains("Profil introuvable") == true) {
+                remote.saveProfile(session.userId, normalized, session.accessToken)
+            } else {
+                throw error
+            }
+        }
+        val updated = session.copy(username = profile.username)
+        persistSession(updated)
+        return updated
+    }
 
-    private fun persistSession(session: AppSession) {
+    suspend fun signOut() {
+        remote.clearAuthCache()
+        preferences.edit().clear().apply()
+        withContext(Dispatchers.IO) { database.clearAllTables() }
+    }
+
+    private suspend fun saveSession(value: AuthSessionDto): AppSession {
+        val previousUserId = preferences.getString("user_id", null)
+        val switchedAccount = previousUserId != null && previousUserId != value.user.id
+        remote.clearAuthCache()
+        if (switchedAccount) {
+            preferences.edit().clear().apply()
+            withContext(Dispatchers.IO) { database.clearAllTables() }
+        }
+        val username = if (switchedAccount) null else preferences.getString("username", null)
+        return AppSession(
+            userId = value.user.id,
+            email = value.user.email,
+            accessToken = value.accessToken,
+            refreshToken = value.refreshToken,
+            username = username,
+        ).also { persistSession(it, replaceTokens = true) }
+    }
+
+    private fun persistSession(session: AppSession, replaceTokens: Boolean = false) {
+        val accessToken = if (replaceTokens) session.accessToken else preferences.getString("access_token", null) ?: session.accessToken
+        val refreshToken = if (replaceTokens) session.refreshToken else preferences.getString("refresh_token", null) ?: session.refreshToken
         preferences.edit()
             .putString("user_id", session.userId)
             .putString("email", session.email)
-            .putString("access_token", session.accessToken)
-            .putString("refresh_token", session.refreshToken)
+            .putString("access_token", accessToken)
+            .putString("refresh_token", refreshToken)
+            .putString("username", session.username)
             .apply()
     }
 
@@ -138,6 +203,7 @@ class AppRepository(
         val members = remote.membersForUser(userId)
         database.withTransaction {
             database.deckDao().upsertAll(remoteDecks.map { it.toEntity() })
+            database.deckMemberDao().deleteAllForUser(userId)
             database.deckMemberDao().upsertAll(members.map { it.toEntity() })
         }
         remoteDecks.forEach { deck ->
@@ -159,15 +225,25 @@ class AppRepository(
     suspend fun localDecks(userId: String): List<DeckSummary> {
         val now = System.currentTimeMillis()
         val memberList = database.deckMemberDao().forUser(userId).associateBy { it.deckId }
-        return database.deckDao().all().map { deck ->
+        return database.deckDao().all().filter { it.id in memberList }.map { deck ->
             val cardCount = database.cardDao().count(deck.id)
+            val cardTypes = database.userCardStateDao().cardTypeCounts(userId, deck.id)
+            val newIntroducedToday = newCardsIntroducedToday(userId, deck.id)
+            val newCardsAllowedToday = (dailyNewCardLimit(userId, deck.id) - newIntroducedToday).coerceAtLeast(0)
+            val newCardsToReview = minOf(cardTypes.newCount, newCardsAllowedToday)
+            val dueReviewed = database.userCardStateDao().dueReviewedCount(userId, deck.id, now)
             DeckSummary(
                 deck = deck,
                 dueCount = database.userCardStateDao().dueCount(userId, deck.id, now),
                 totalCards = cardCount,
                 masteredCount = database.userCardStateDao().masteredCount(userId, deck.id, now),
                 streak = memberList[deck.id]?.currentStreak ?: 0,
-                pendingCount = database.reviewLogDao().pendingCount(deck.id) + database.pendingCardMutationDao().pendingCount(deck.id),
+                pendingCount = database.reviewLogDao().pendingCountForUser(userId, deck.id) + database.pendingCardMutationDao().pendingCount(deck.id),
+                reviewableCount = dueReviewed + newCardsToReview,
+                newCardCount = cardTypes.newCount,
+                learningCardCount = cardTypes.learningCount,
+                reviewCardCount = cardTypes.reviewCount,
+                relearningCardCount = cardTypes.relearningCount,
             )
         }
     }
@@ -192,6 +268,14 @@ class AppRepository(
         }
         runCatching { refreshDecks(userId) }
         return localDecks(userId).first { it.deck.id == dto.id }
+    }
+
+    suspend fun removeDeck(deckId: String, userId: String, deleteDeck: Boolean) {
+        if (deleteDeck) remote.deleteDeck(deckId) else remote.leaveDeck(deckId, userId)
+        database.withTransaction {
+            if (deleteDeck) database.deckDao().delete(deckId)
+            database.deckMemberDao().delete(deckId, userId)
+        }
     }
 
     override suspend fun loadGlobalLeaderboard(): List<GlobalLeaderboardEntry> = remote.globalLeaderboard()
@@ -246,6 +330,21 @@ class AppRepository(
 
     suspend fun activeCardCount(deckId: String) = database.cardDao().activeCount(deckId)
 
+    fun dailyNewCardLimit(userId: String, deckId: String): Int =
+        studyPreferences.getInt(dailyNewCardLimitKey(userId, deckId), DEFAULT_DAILY_NEW_CARD_LIMIT)
+
+    fun setDailyNewCardLimit(userId: String, deckId: String, limit: Int) {
+        require(limit in 0..MAX_DAILY_NEW_CARD_LIMIT) { "La limite doit être comprise entre 0 et $MAX_DAILY_NEW_CARD_LIMIT." }
+        studyPreferences.edit().putInt(dailyNewCardLimitKey(userId, deckId), limit).apply()
+    }
+
+    suspend fun newCardsIntroducedToday(userId: String, deckId: String): Int {
+        val dayStart = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        return database.reviewLogDao().newCardsIntroducedSince(userId, deckId, dayStart)
+    }
+
+    suspend fun remainingNewCards(userId: String, deckId: String): Int = database.userCardStateDao().newCount(userId, deckId)
+
     suspend fun state(userId: String, cardId: String) = database.userCardStateDao().forCards(userId, listOf(cardId)).firstOrNull()
 
     suspend fun recordReview(
@@ -258,7 +357,8 @@ class AppRepository(
         scheduled: ScheduledReview,
     ): ReviewCommit {
         val card = database.cardDao().get(cardId) ?: error("Carte absente")
-        val old = state(userId, cardId) ?: UserCardStateEntity(userId, cardId, card.deckId, difficulty = card.globalDifficulty, dueAt = System.currentTimeMillis(), updatedAt = System.currentTimeMillis())
+        val existingState = state(userId, cardId)
+        val old = existingState ?: UserCardStateEntity(userId, cardId, card.deckId, difficulty = card.globalDifficulty, dueAt = System.currentTimeMillis(), updatedAt = System.currentTimeMillis())
         val now = System.currentTimeMillis()
         val due = now + (scheduled.intervalDays * DAY_MS).toLong()
         val next = UserCardStateEntity(
@@ -272,11 +372,27 @@ class AppRepository(
             id = UUID.randomUUID().toString(), userId = userId, cardId = cardId, deckId = card.deckId,
             rating = rating, responseTimeMs = responseTimeMs, comboCount = combo, xpEarned = xp,
             scheduledDays = scheduled.intervalDays,
-            elapsedDays = old.lastReviewedAt?.let { ((now - it).coerceAtLeast(0) / DAY_MS).toDouble() } ?: 0.0,
+            elapsedDays = old.lastReviewedAt?.let { (now - it).coerceAtLeast(0).toDouble() / DAY_MS.toDouble() } ?: 0.0,
             reviewedAt = now, syncStatus = SyncStatus.PENDING_PUSH,
         )
         (createSync()).recordReview(log, next)
-        return ReviewCommit(xp, combo, next)
+        return ReviewCommit(xp, combo, next, logId = log.id, previousState = existingState)
+    }
+
+    suspend fun undoReview(
+        userId: String,
+        cardId: String,
+        logId: String,
+        previousState: UserCardStateEntity?,
+    ) {
+        database.withTransaction {
+            database.reviewLogDao().deleteById(logId)
+            if (previousState != null) {
+                database.userCardStateDao().upsert(previousState)
+            } else {
+                database.userCardStateDao().delete(userId, cardId)
+            }
+        }
     }
 
     suspend fun createCard(input: CreatedCardInput, userId: String): CardEntity {
@@ -311,6 +427,153 @@ class AppRepository(
         database.userCardStateDao().upsert(UserCardStateEntity(userId, cardId, input.deckId, dueAt = now, updatedAt = now, difficulty = card.globalDifficulty))
         return card
     }
+
+    suspend fun getCard(cardId: String): CardEntity? = database.cardDao().get(cardId)
+
+    suspend fun activeCards(deckId: String): List<CardEntity> = database.cardDao().activeForDeck(deckId)
+
+    suspend fun deleteCards(deckId: String, cardIds: List<String>, userId: String): Int {
+        val uniqueIds = cardIds.distinct()
+        if (uniqueIds.isEmpty()) return 0
+        val existingCards = database.cardDao().forIds(uniqueIds)
+            .filter { it.deckId == deckId && it.status != "archived" }
+        if (existingCards.isEmpty()) return 0
+        val now = System.currentTimeMillis()
+        val mutations = existingCards.map { existing ->
+            val archivedCard = existing.copy(
+                status = "archived",
+                version = existing.version + 1,
+                updatedAt = now,
+            )
+            val tagsList = runCatching { Json.decodeFromString<List<String>>(existing.tagsJson) }.getOrDefault(emptyList())
+            val payload = buildJsonObject {
+                put("id", existing.id)
+                put("deck_id", existing.deckId)
+                put("author_id", existing.authorId ?: userId)
+                existing.ankiNoteGuid?.let { put("anki_note_guid", it) }
+                put("card_type", existing.cardType.lowercase())
+                put("front_json", Json.parseToJsonElement(existing.frontJson))
+                put("back_json", Json.parseToJsonElement(existing.backJson))
+                putJsonArray("tags") { tagsList.forEach { add(JsonPrimitive(it)) } }
+                put("status", "archived")
+                put("version", archivedCard.version)
+            }.toString()
+            archivedCard to payload
+        }
+        createSync().recordCardMutations(mutations, emptyList())
+        return mutations.size
+    }
+
+    suspend fun updateCard(input: UpdatedCardInput, userId: String): CardEntity {
+        val existing = database.cardDao().get(input.cardId) ?: error("Carte introuvable")
+        val type = existing.cardType.lowercase()
+        require(type in setOf("basic", "cloze", "multiple", "audio", "drawing")) { "Modèle de carte inconnu" }
+        val existingFront = runCatching { Json.parseToJsonElement(existing.frontJson).jsonObject }.getOrNull() ?: JsonObject(emptyMap())
+        val existingBack = runCatching { Json.parseToJsonElement(existing.backJson).jsonObject }.getOrNull() ?: JsonObject(emptyMap())
+        val frontMedia = existingFront["media"]?.jsonArray?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+        val backMedia = existingBack["media"]?.jsonArray?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+
+        val frontContent = when (type) {
+            "multiple" -> {
+                require(CardContentSchema.isValidMultiple(input.front, input.answerFields)) {
+                    "La consigne et au moins deux champs avec libellé et réponse sont requis."
+                }
+                CardContentSchema.multipleFront(input.front, input.answerFields)
+            }
+            "audio", "drawing" -> {
+                require(input.front.isNotBlank()) { "La consigne est requise." }
+                CardContentSchema.textContent(input.front, frontMedia)
+            }
+            else -> {
+                require(input.front.isNotBlank()) { "Le recto et le verso sont requis." }
+                updatedLegacySideContent(
+                    rawValue = input.front,
+                    cardType = type,
+                    media = frontMedia,
+                    css = existingFront["css"]?.jsonPrimitive?.contentOrNull,
+                    typeAnswer = existingFront["type_answer"]?.jsonPrimitive?.contentOrNull,
+                    cloze = existingFront["cloze"],
+                )
+            }
+        }
+        val backContent = when (type) {
+            "multiple" -> CardContentSchema.multipleBack(input.answerFields)
+            "audio", "drawing" -> CardContentSchema.textContent(input.back, backMedia)
+            else -> {
+                require(input.back.isNotBlank()) { "Le recto et le verso sont requis." }
+                updatedLegacySideContent(
+                    rawValue = input.back,
+                    cardType = type,
+                    media = backMedia,
+                    css = existingBack["css"]?.jsonPrimitive?.contentOrNull,
+                    typeAnswer = existingBack["type_answer"]?.jsonPrimitive?.contentOrNull,
+                    cloze = existingBack["cloze"],
+                )
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val updatedCard = existing.copy(
+            frontJson = frontContent.toString(),
+            backJson = backContent.toString(),
+            tagsJson = Json.encodeToString(input.tags),
+            version = existing.version + 1,
+            updatedAt = now,
+        )
+        val payload = buildJsonObject {
+            put("id", existing.id)
+            put("deck_id", existing.deckId)
+            put("author_id", existing.authorId ?: userId)
+            existing.ankiNoteGuid?.let { put("anki_note_guid", it) }
+            put("card_type", type)
+            put("front_json", frontContent)
+            put("back_json", backContent)
+            putJsonArray("tags") { input.tags.forEach { add(JsonPrimitive(it)) } }
+            put("version", updatedCard.version)
+        }.toString()
+        createSync().recordCardMutation(updatedCard, payload)
+        return updatedCard
+    }
+
+    private fun updatedLegacySideContent(
+        rawValue: String,
+        cardType: String,
+        media: List<String>,
+        css: String?,
+        typeAnswer: String?,
+        cloze: JsonElement?,
+    ) = buildJsonObject {
+        val trimmed = rawValue.trim()
+        val hasHtmlTags = HTML_TAG_REGEX.containsMatchIn(trimmed)
+        val html = when {
+            hasHtmlTags -> trimmed
+            cardType.equals("cloze", true) -> trimmed
+            else -> trimmed.replace("\n", "<br>")
+        }
+        val text = if (hasHtmlTags) htmlToPlainText(trimmed) else trimmed
+        put("text", text)
+        put("html", html)
+        putJsonArray("media") { media.forEach { add(JsonPrimitive(it)) } }
+        if (!css.isNullOrBlank()) put("css", css)
+        if (!typeAnswer.isNullOrBlank()) put("type_answer", typeAnswer)
+        if (cloze != null) put("cloze", cloze)
+    }
+
+    private fun htmlToPlainText(html: String): String = html
+        .replace(STYLE_OR_SCRIPT_REGEX, "")
+        .replace(ANKI_MEDIA_REGEX, "")
+        .replace(BR_TAG_REGEX, "\n")
+        .replace(BLOCK_CLOSE_REGEX, "\n")
+        .replace(ANY_TAG_REGEX, "")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace(Regex("[ \\t]+\\n"), "\n")
+        .replace(Regex("\\n{3,}"), "\n\n")
+        .trim()
 
     private suspend fun saveMedia(uri: Uri): String {
         val extension = context.contentResolver.getType(uri)?.substringAfter('/')?.takeIf { it.matches(Regex("[a-zA-Z0-9]{1,10}")) } ?: "bin"
@@ -465,13 +728,21 @@ class AppRepository(
 
     companion object {
         const val DAY_MS = 86_400_000.0
+        const val DEFAULT_DAILY_NEW_CARD_LIMIT = 20
+        const val MAX_DAILY_NEW_CARD_LIMIT = 500
+        private val HTML_TAG_REGEX = Regex("</?[a-zA-Z][a-zA-Z0-9:-]*(?:\\s+[^>]*)?>")
+        private val STYLE_OR_SCRIPT_REGEX = Regex("<(style|script)\\b[^>]*>.*?</\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        private val ANKI_MEDIA_REGEX = Regex("<anki-media\\b[^>]*>(?:</anki-media>)?", RegexOption.IGNORE_CASE)
+        private val BR_TAG_REGEX = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+        private val BLOCK_CLOSE_REGEX = Regex("</(?:p|div|li|tr|h[1-6]|blockquote)>", RegexOption.IGNORE_CASE)
+        private val ANY_TAG_REGEX = Regex("<[^>]+>")
+        private fun dailyNewCardLimitKey(userId: String, deckId: String) = "daily-new-card-limit:$userId:$deckId"
         fun create(context: Context): AppRepository {
             val app = context.applicationContext
             val database = androidx.room.Room.databaseBuilder(app, AppDatabase::class.java, "anki-gamified.db").build()
-            val preferences = app.getSharedPreferences("supabase-session", Context.MODE_PRIVATE)
-            val remote = SupabaseRemoteDataSource(SupabaseConfig(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY) {
-                preferences.getString("access_token", null)
-            })
+            val remote = SupabaseRemoteDataSource(
+                SupabaseRemoteDataSource.sessionConfig(app, BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY),
+            )
             return AppRepository(app, database, remote)
         }
     }

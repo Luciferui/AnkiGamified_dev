@@ -2,30 +2,58 @@ package com.example.ankigamified.ui.screens
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -44,6 +72,11 @@ internal object CardHtmlDocumentBuilder {
     private val ATTR_KIND = Regex("\\bkind\\s*=\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE)
     private val TYPE_SLOT = Regex("<div\\s+class=\"anki-type-answer\"[^>]*>.*?</div>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val CLOZE_SPAN_PLACEHOLDER = Regex("<span>(\\[\\.\\.\\.])</span>")
+    private val BARE_URL_REGEX = Regex("https?://[^\\s<>\"'\\u0000-\\u001F]+", RegexOption.IGNORE_CASE)
+    private val HTML_ENTITY_SUFFIX = Regex("&[a-zA-Z0-9#]+;$")
+    private val TAG_NAME_REGEX = Regex("^<\\s*(/?)\\s*([a-zA-Z0-9:-]+)")
+
+    internal data class BareUrlMatch(val range: IntRange, val url: String)
 
     fun buildDocument(
         rawHtml: String,
@@ -73,6 +106,7 @@ internal object CardHtmlDocumentBuilder {
                 "<a class=\"anki-img-link\" href=\"anki-zoom://$src\"><img class=\"anki-img\" src=\"$MEDIA_PREFIX$src\" alt=\"\" /></a>"
             }
         }
+        bodyHtml = linkifyBareUrls(bodyHtml)
 
         if (isBack && typeAnswerExpected != null) {
             val diffHtml = buildTypeAnswerDiffHtml(typedAnswer, typeAnswerExpected)
@@ -169,6 +203,12 @@ internal object CardHtmlDocumentBuilder {
                 .anki-img-link {
                   display: inline-block;
                   text-decoration: none;
+                }
+                a:not(.anki-audio-btn):not(.anki-img-link) {
+                  color: $accentColorHex;
+                  text-decoration: underline;
+                  text-underline-offset: 3px;
+                  word-break: break-word;
                 }
                 .anki-type-diff {
                   margin: 10px auto;
@@ -279,6 +319,113 @@ internal object CardHtmlDocumentBuilder {
         else -> "application/octet-stream"
     }
 
+    internal fun extractBareUrlMatches(text: String): List<BareUrlMatch> {
+        if (!text.contains("http://", ignoreCase = true) && !text.contains("https://", ignoreCase = true)) {
+            return emptyList()
+        }
+        return BARE_URL_REGEX.findAll(text).mapNotNull { match ->
+            val start = match.range.first
+            if (start > 0 && text[start - 1].isLetterOrDigit()) return@mapNotNull null
+            var url = match.value
+            while (url.isNotEmpty()) {
+                val last = url.last()
+                val trim = when {
+                    last in charArrayOf('.', ',', '!', '?', ':', '»', '”', '’') -> true
+                    last == ';' && !HTML_ENTITY_SUFFIX.containsMatchIn(url) -> true
+                    last == ')' && url.count { it == ')' } > url.count { it == '(' } -> true
+                    last == ']' && url.count { it == ']' } > url.count { it == '[' } -> true
+                    last == '}' && url.count { it == '}' } > url.count { it == '{' } -> true
+                    else -> false
+                }
+                if (trim) url = url.dropLast(1) else break
+            }
+            val afterScheme = url.substringAfter("://", "")
+            if (afterScheme.isBlank() || afterScheme.startsWith("/")) return@mapNotNull null
+            BareUrlMatch(start until (start + url.length), url)
+        }.toList()
+    }
+
+    internal fun linkifyBareUrls(html: String): String {
+        if (!html.contains("http://", ignoreCase = true) && !html.contains("https://", ignoreCase = true)) {
+            return html
+        }
+        val out = StringBuilder(html.length + 32)
+        var cursor = 0
+        var anchorDepth = 0
+        var styleDepth = 0
+        var scriptDepth = 0
+
+        fun appendTextSegment(segment: String) {
+            if (segment.isEmpty()) return
+            if (anchorDepth > 0 || styleDepth > 0 || scriptDepth > 0) {
+                out.append(segment)
+                return
+            }
+            val matches = extractBareUrlMatches(segment)
+            if (matches.isEmpty()) {
+                out.append(segment)
+                return
+            }
+            var pos = 0
+            for (m in matches) {
+                if (m.range.first > pos) out.append(segment, pos, m.range.first)
+                val href = m.url.replace("\"", "&quot;")
+                out.append("<a href=\"").append(href).append("\">").append(m.url).append("</a>")
+                pos = m.range.last + 1
+            }
+            if (pos < segment.length) out.append(segment, pos, segment.length)
+        }
+
+        while (cursor < html.length) {
+            val tagStart = html.indexOf('<', cursor)
+            if (tagStart < 0) {
+                appendTextSegment(html.substring(cursor))
+                break
+            }
+            if (tagStart > cursor) {
+                appendTextSegment(html.substring(cursor, tagStart))
+            }
+            val tagEnd = findTagEnd(html, tagStart + 1)
+            if (tagEnd < 0) {
+                appendTextSegment(html.substring(tagStart))
+                break
+            }
+            val tag = html.substring(tagStart, tagEnd + 1)
+            out.append(tag)
+            val tagMatch = TAG_NAME_REGEX.find(tag)
+            if (tagMatch != null) {
+                val isClosing = tagMatch.groupValues[1] == "/"
+                val name = tagMatch.groupValues[2].lowercase(Locale.ROOT)
+                val isSelfClosing = !isClosing && tag.trimEnd().endsWith("/>")
+                if (!isSelfClosing) {
+                    when (name) {
+                        "a" -> anchorDepth = if (isClosing) (anchorDepth - 1).coerceAtLeast(0) else anchorDepth + 1
+                        "style" -> styleDepth = if (isClosing) (styleDepth - 1).coerceAtLeast(0) else styleDepth + 1
+                        "script" -> scriptDepth = if (isClosing) (scriptDepth - 1).coerceAtLeast(0) else scriptDepth + 1
+                    }
+                }
+            }
+            cursor = tagEnd + 1
+        }
+        return out.toString()
+    }
+
+    private fun findTagEnd(html: String, fromIndex: Int): Int {
+        var quote: Char? = null
+        for (i in fromIndex until html.length) {
+            val ch = html[i]
+            if (quote != null) {
+                if (ch == quote) quote = null
+            } else {
+                when (ch) {
+                    '"', '\'' -> quote = ch
+                    '>' -> return i
+                }
+            }
+        }
+        return -1
+    }
+
     private fun escapeHtml(text: String): String = buildString(text.length) {
         for (ch in text) {
             when (ch) {
@@ -297,6 +444,7 @@ internal class SandboxedCardWebViewClient(
     private val context: Context,
     private val onPlayAudio: (String) -> Unit,
     private val onZoomImage: (String) -> Unit,
+    private val onOpenLink: (String) -> Unit = {},
 ) : WebViewClient() {
     private val sequence = AtomicLong(0L)
     private val documents = ConcurrentHashMap<String, String>()
@@ -313,7 +461,7 @@ internal class SandboxedCardWebViewClient(
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
         val url = request?.url ?: return true
-        return handleUri(url, onPlayAudio, onZoomImage)
+        return handleUri(url, onPlayAudio, onZoomImage, onOpenLink)
     }
 
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse {
@@ -372,6 +520,7 @@ internal fun SandboxedCardWebView(
     typedAnswer: String,
     onPlayAudio: (String) -> Unit,
     onZoomImage: (String) -> Unit,
+    onOpenLink: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -379,6 +528,9 @@ internal fun SandboxedCardWebView(
     val textColor = MaterialTheme.colorScheme.onSurface.toHexCss()
     val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant.toHexCss()
     val accentColor = MaterialTheme.colorScheme.primary.toHexCss()
+    val currentPlayAudio by rememberUpdatedState(onPlayAudio)
+    val currentZoomImage by rememberUpdatedState(onZoomImage)
+    val currentOpenLink by rememberUpdatedState(onOpenLink)
 
     val document = remember(rawHtml, customCss, isDark, isBack, textColor, mutedColor, accentColor, typeAnswerExpected, typedAnswer) {
         CardHtmlDocumentBuilder.buildDocument(
@@ -394,8 +546,13 @@ internal fun SandboxedCardWebView(
         )
     }
 
-    val client = remember(context, onPlayAudio, onZoomImage) {
-        SandboxedCardWebViewClient(context, onPlayAudio, onZoomImage)
+    val client = remember(context) {
+        SandboxedCardWebViewClient(
+            context = context,
+            onPlayAudio = { currentPlayAudio(it) },
+            onZoomImage = { currentZoomImage(it) },
+            onOpenLink = { currentOpenLink(it) },
+        )
     }
     var lastLoaded by remember { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -441,14 +598,284 @@ internal fun SandboxedCardWebView(
     )
 }
 
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+internal fun InCardBrowser(
+    initialUrl: String,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var currentUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
+    var pageTitle by remember(initialUrl) { mutableStateOf("") }
+    var loadingProgress by remember(initialUrl) { mutableIntStateOf(0) }
+    var canGoBack by remember(initialUrl) { mutableStateOf(false) }
+    var pageError by remember(initialUrl) { mutableStateOf<String?>(null) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var lastInitialLoaded by remember { mutableStateOf<String?>(null) }
+
+    BackHandler {
+        val webView = webViewRef
+        if (canGoBack && webView != null && webView.canGoBack()) {
+            webView.goBack()
+        } else {
+            onClose()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.stopLoading()
+            webViewRef?.destroy()
+            webViewRef = null
+        }
+    }
+
+    val hostLabel = remember(currentUrl) {
+        runCatching { Uri.parse(currentUrl).host }.getOrNull().orEmpty().ifBlank { currentUrl }
+    }
+
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Surface(
+                onClick = onClose,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                Text(
+                    "✕ Carte",
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+            if (canGoBack) {
+                Surface(
+                    onClick = { webViewRef?.goBack() },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.semantics { contentDescription = "Page précédente" },
+                ) {
+                    Text(
+                        "‹",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 2.dp)) {
+                Text(
+                    text = pageTitle.ifBlank { hostLabel },
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (pageTitle.isNotBlank()) {
+                    Text(
+                        text = hostLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Surface(
+                onClick = {
+                    pageError = null
+                    webViewRef?.reload()
+                },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.semantics { contentDescription = "Recharger" },
+            ) {
+                Text(
+                    "↻",
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Surface(
+                onClick = { openExternalUrl(context, currentUrl) },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.semantics { contentDescription = "Ouvrir dans le navigateur" },
+            ) {
+                Text(
+                    "Ouvrir ↗",
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        if (loadingProgress in 1..99) {
+            LinearProgressIndicator(
+                progress = { loadingProgress / 100f },
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+            )
+        }
+
+        Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(16.dp))) {
+            when {
+                pageError != null -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            "Impossible d'afficher cette page dans la carte.",
+                            style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            pageError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = {
+                                pageError = null
+                                webViewRef?.loadUrl(currentUrl)
+                            }) {
+                                Text("Réessayer")
+                            }
+                            Button(onClick = { openExternalUrl(context, currentUrl) }) {
+                                Text("Ouvrir dans le navigateur")
+                            }
+                        }
+                    }
+                }
+                isRobolectricEnvironment() -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(currentUrl, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                    }
+                }
+                else -> {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                webViewRef = this
+                                settings.apply {
+                                    javaScriptEnabled = true
+                                    domStorageEnabled = true
+                                    allowFileAccess = false
+                                    allowContentAccess = false
+                                    @Suppress("DEPRECATION")
+                                    allowFileAccessFromFileURLs = false
+                                    @Suppress("DEPRECATION")
+                                    allowUniversalAccessFromFileURLs = false
+                                    loadsImagesAutomatically = true
+                                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                    builtInZoomControls = true
+                                    displayZoomControls = false
+                                    useWideViewPort = true
+                                    loadWithOverviewMode = true
+                                }
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        loadingProgress = newProgress
+                                    }
+
+                                    override fun onReceivedTitle(view: WebView?, title: String?) {
+                                        if (!title.isNullOrBlank()) pageTitle = title
+                                    }
+                                }
+                                webViewClient = object : WebViewClient() {
+                                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                        if (!url.isNullOrBlank()) currentUrl = url
+                                        pageError = null
+                                        canGoBack = view?.canGoBack() == true
+                                    }
+
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        if (!url.isNullOrBlank()) currentUrl = url
+                                        loadingProgress = 100
+                                        canGoBack = view?.canGoBack() == true
+                                    }
+
+                                    override fun onReceivedError(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        error: WebResourceError?,
+                                    ) {
+                                        if (request?.isForMainFrame == true) {
+                                            pageError = error?.description?.toString().orEmpty()
+                                        }
+                                    }
+
+                                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                        val target = request?.url ?: return true
+                                        val scheme = target.scheme?.lowercase(Locale.ROOT)
+                                        if (scheme == "http" || scheme == "https") {
+                                            return false
+                                        }
+                                        openExternalUrl(ctx, target.toString())
+                                        return true
+                                    }
+                                }
+                            }
+                        },
+                        update = { webView ->
+                            if (lastInitialLoaded != initialUrl) {
+                                lastInitialLoaded = initialUrl
+                                pageError = null
+                                loadingProgress = 10
+                                webView.loadUrl(initialUrl)
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun openExternalUrl(context: Context, url: String): Boolean {
+    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+    val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
+    if (scheme !in setOf("http", "https", "mailto")) return false
+    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    return runCatching {
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+}
+
 private fun handleUri(
     url: Uri,
     onPlayAudio: (String) -> Unit,
     onZoomImage: (String) -> Unit,
+    onOpenLink: (String) -> Unit,
 ): Boolean {
     when (url.scheme?.lowercase(Locale.ROOT)) {
         "anki-audio" -> url.host?.takeIf { it.isNotBlank() }?.let(onPlayAudio)
         "anki-zoom" -> url.host?.takeIf { it.isNotBlank() }?.let(onZoomImage)
+        "http", "https" -> if (!url.host.equals("appassets.androidplatform.net", ignoreCase = true) && !url.host.isNullOrBlank()) {
+            onOpenLink(url.toString())
+        }
+        "mailto" -> if (url.schemeSpecificPart?.isNotBlank() == true) {
+            onOpenLink(url.toString())
+        }
     }
     return true
 }

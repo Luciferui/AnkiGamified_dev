@@ -5,15 +5,24 @@ import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import android.text.style.URLSpan
 import android.text.style.UnderlineSpan
 import android.graphics.Typeface
+import java.util.Locale
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
@@ -27,6 +36,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -70,30 +81,42 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -110,6 +133,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.ankigamified.data.AnswerField
 import com.example.ankigamified.data.DeckSummary
 import com.example.ankigamified.data.local.CardEntity
 import com.example.ankigamified.data.remote.LeaderboardEntry
@@ -120,10 +145,12 @@ import com.example.ankigamified.ui.viewmodel.CardEditorUiState
 import com.example.ankigamified.ui.viewmodel.DeckDialog
 import com.example.ankigamified.ui.viewmodel.DecksUiEvent
 import com.example.ankigamified.ui.viewmodel.DecksUiState
+import com.example.ankigamified.ui.viewmodel.ReviewCardEditState
 import com.example.ankigamified.ui.viewmodel.ReviewCardUi
 import com.example.ankigamified.ui.viewmodel.ReviewUiEvent
 import com.example.ankigamified.ui.viewmodel.ReviewUiState
 import com.example.ankigamified.ui.viewmodel.LeaderboardMetric
+import com.example.ankigamified.ui.viewmodel.LeaderboardRanking
 import com.example.ankigamified.ui.viewmodel.LeaderboardUiEvent
 import com.example.ankigamified.ui.viewmodel.LeaderboardUiState
 import com.example.ankigamified.ui.viewmodel.ApkgImportUiEvent
@@ -147,7 +174,11 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.URL
+import java.net.HttpURLConnection
 
 @Composable
 fun AuthScreen(state: DecksUiState, onEvent: (DecksUiEvent) -> Unit) {
@@ -165,11 +196,11 @@ fun AuthScreen(state: DecksUiState, onEvent: (DecksUiEvent) -> Unit) {
                 Text("Anki Gamifié", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.align(Alignment.CenterHorizontally))
                 Text("Apprends un peu chaque jour. Tes révisions restent disponibles hors ligne.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(state.email, { onEvent(DecksUiEvent.EmailChanged(it)) }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                OutlinedTextField(state.usernameInput, { onEvent(DecksUiEvent.UsernameChanged(it)) }, label = { Text("Pseudo (2 à 32 caractères)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(state.password, { onEvent(DecksUiEvent.PasswordChanged(it)) }, label = { Text("Mot de passe") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), visualTransformation = PasswordVisualTransformation())
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 DuoButton(if (state.loading) "Connexion…" else "Se connecter", { onEvent(DecksUiEvent.SignIn) }, enabled = !state.loading, modifier = Modifier.fillMaxWidth())
                 DuoButton("Créer un compte email", { onEvent(DecksUiEvent.SignUp) }, enabled = !state.loading, color = DuoBlue, edgeColor = DuoBlueEdge, modifier = Modifier.fillMaxWidth())
-                DuoButton("Continuer avec Google", { onEvent(DecksUiEvent.GoogleSignIn) }, enabled = !state.loading, color = DuoBlue, edgeColor = DuoBlueEdge, modifier = Modifier.fillMaxWidth())
         }
     }
 }
@@ -179,14 +210,22 @@ fun DecksScreen(
     state: DecksUiState,
     onEvent: (DecksUiEvent) -> Unit,
     onStart: (String) -> Unit,
-    onAddCard: (String) -> Unit,
-    onLeaderboard: (String) -> Unit,
+    onManageCards: (String) -> Unit = {},
     onImport: (String) -> Unit,
 ) {
     val deckId = state.selectedDeckId
+    var showUsernameDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(state.session?.username) {
+        if (showUsernameDialog && state.session?.username == state.usernameInput && !state.session?.username.isNullOrBlank()) {
+            showUsernameDialog = false
+        }
+    }
+    var pendingRemoval by remember { mutableStateOf<DeckSummary?>(null) }
+    var showDailyLimitDialog by remember(deckId) { mutableStateOf(false) }
+    var dailyLimitInput by remember(state.dailyNewCardLimit) { mutableStateOf(state.dailyNewCardLimit.toString()) }
     Scaffold { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp)) {
-            Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         if (deckId == null) "Mes paquets" else state.decks.firstOrNull { it.deck.id == deckId }?.deck?.title ?: "Paquet",
@@ -195,21 +234,28 @@ fun DecksScreen(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(state.session?.email ?: "Session connectée", color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (deckId == null) {
+                        Text(state.session?.username ?: "Choisissez votre pseudo", color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        TextButton(onClick = {
+                            onEvent(DecksUiEvent.UsernameChanged(state.session?.username.orEmpty()))
+                            showUsernameDialog = true
+                        }, contentPadding = PaddingValues(0.dp), modifier = Modifier.height(28.dp)) { Text(if (state.session?.username.isNullOrBlank()) "Définir mon pseudo" else "Modifier mon pseudo") }
+                    }
                 }
-                TextButton(onClick = { if (deckId != null) onEvent(DecksUiEvent.BackToDecks) else onEvent(DecksUiEvent.SignOut) }) { Text(if (deckId != null) "‹ Retour" else "Déconnexion") }
+                Column(horizontalAlignment = Alignment.End) {
+                    if (deckId == null) {
+                        val status = when { !state.online -> "Hors ligne"; state.syncingDeckId != null -> "Synchronisation…"; else -> "En ligne" }
+                        DuoStatPill(if (state.online) "🌐 $status" else "📴 $status", color = if (state.online) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.errorContainer, contentColor = if (state.online) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onErrorContainer)
+                        TextButton(onClick = { onEvent(DecksUiEvent.SignOut) }, modifier = Modifier.height(32.dp)) { Text("Déconnexion", style = MaterialTheme.typography.labelLarge) }
+                    } else TextButton(onClick = { onEvent(DecksUiEvent.BackToDecks) }) { Text("‹ Retour") }
+                }
             }
             if (deckId == null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    DuoButton("+ Créer", { onEvent(DecksUiEvent.ShowDialog(DeckDialog.CREATE)) }, modifier = Modifier.weight(1f))
-                    DuoButton("🔑 Code", { onEvent(DecksUiEvent.ShowDialog(DeckDialog.JOIN)) }, color = DuoBlue, edgeColor = DuoBlueEdge, modifier = Modifier.weight(1f))
+                    DuoButton("+ Créer", { onEvent(DecksUiEvent.ShowDialog(DeckDialog.CREATE)) }, modifier = Modifier.weight(1f), compact = true)
+                    DuoButton("🔑 Code", { onEvent(DecksUiEvent.ShowDialog(DeckDialog.JOIN)) }, color = DuoBlue, edgeColor = DuoBlueEdge, modifier = Modifier.weight(1f), compact = true)
                 }
-                Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val status = when { !state.online -> "Hors ligne"; state.syncingDeckId != null -> "Synchronisation…"; else -> "En ligne" }
-                    DuoStatPill(if (state.online) "🌐 $status" else "📴 $status", color = if (state.online) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.errorContainer, contentColor = if (state.online) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onErrorContainer)
-                    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                }
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
                 if (state.loading && state.decks.isEmpty()) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 else if (state.decks.isEmpty()) Text("Aucun paquet pour le moment. Créez-en un ou rejoignez un groupe.", Modifier.padding(vertical = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f).padding(top = 14.dp)) {
@@ -219,12 +265,75 @@ fun DecksScreen(
             } else {
                 val summary = state.decks.firstOrNull { it.deck.id == deckId }
                 if (summary != null) {
-                    DeckDetail(summary, state, onEvent, { onStart(deckId) }, { onAddCard(deckId) }, { onLeaderboard(deckId) }, { onImport(deckId) })
+                    DeckDetail(summary, state, onEvent, { onStart(deckId) }, { onManageCards(deckId) }, { onImport(deckId) }, { pendingRemoval = summary }, { showDailyLimitDialog = true })
                 } else Text("Chargement du paquet…")
             }
         }
     }
     if (state.dialog != null) DeckEntryDialog(state.dialog, onDismiss = { onEvent(DecksUiEvent.ShowDialog(null)) }, onCreate = { title, description -> onEvent(DecksUiEvent.CreateDeck(title, description)) }, onJoin = { code -> onEvent(DecksUiEvent.JoinDeck(code)) }, error = state.error)
+    if (showUsernameDialog) AlertDialog(
+        onDismissRequest = { showUsernameDialog = false },
+        title = { Text("Votre pseudo") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Ce nom sera visible par les autres membres à la place de votre adresse e-mail.")
+                OutlinedTextField(
+                    value = state.usernameInput,
+                    onValueChange = { onEvent(DecksUiEvent.UsernameChanged(it)) },
+                    label = { Text("Pseudo (2 à 32 caractères)") },
+                    singleLine = true,
+                )
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !state.loading && state.usernameInput.trim().length in 2..32, onClick = {
+                onEvent(DecksUiEvent.SaveUsername)
+            }) { Text("Enregistrer") }
+        },
+        dismissButton = { TextButton(onClick = { showUsernameDialog = false }) { Text("Annuler") } },
+    )
+    if (showDailyLimitDialog && deckId != null) AlertDialog(
+        onDismissRequest = { showDailyLimitDialog = false },
+        title = { Text("Nouvelles cartes par jour") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Choisissez combien de cartes jamais vues vous souhaitez apprendre chaque jour dans ce paquet. Les révisions échues restent prioritaires.")
+                OutlinedTextField(
+                    value = dailyLimitInput,
+                    onValueChange = { value -> if (value.all(Char::isDigit)) dailyLimitInput = value },
+                    label = { Text("Cartes par jour (0–500)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                if (state.error != null) Text(state.error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = dailyLimitInput.toIntOrNull()?.let { it in 0..500 } == true, onClick = {
+                dailyLimitInput.toIntOrNull()?.takeIf { it in 0..500 }?.let { limit ->
+                    onEvent(DecksUiEvent.SetDailyNewCardLimit(deckId, limit))
+                    showDailyLimitDialog = false
+                }
+            }) { Text("Enregistrer") }
+        },
+        dismissButton = { TextButton(onClick = { showDailyLimitDialog = false }) { Text("Annuler") } },
+    )
+    pendingRemoval?.let { summary ->
+        val owner = summary.deck.ownerId == state.session?.userId
+        AlertDialog(
+            onDismissRequest = { pendingRemoval = null },
+            title = { Text(if (owner) "Supprimer le paquet ?" else "Quitter le paquet ?") },
+            text = { Text(if (owner) "Le paquet et son contenu partagé seront supprimés pour tous ses membres." else "Vous pourrez rejoindre ce paquet à nouveau avec son code d’invitation.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onEvent(DecksUiEvent.RemoveDeck(summary.deck.id))
+                    pendingRemoval = null
+                }) { Text(if (owner) "Supprimer" else "Quitter", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { pendingRemoval = null }) { Text("Annuler") } },
+        )
+    }
 }
 
 @Composable
@@ -252,7 +361,7 @@ private fun DeckTile(summary: DeckSummary, state: DecksUiState, onEvent: (DecksU
 }
 
 @Composable
-private fun DeckDetail(summary: DeckSummary, state: DecksUiState, onEvent: (DecksUiEvent) -> Unit, start: () -> Unit, add: () -> Unit, leaderboard: () -> Unit, import: () -> Unit) {
+private fun DeckDetail(summary: DeckSummary, state: DecksUiState, onEvent: (DecksUiEvent) -> Unit, start: () -> Unit, manageCards: () -> Unit, import: () -> Unit, remove: () -> Unit, editDailyLimit: () -> Unit) {
     val context = LocalContext.current
     var copied by remember(summary.deck.id) { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -264,46 +373,61 @@ private fun DeckDetail(summary: DeckSummary, state: DecksUiState, onEvent: (Deck
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 12.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         DuoCard(Modifier.fillMaxWidth(), accent = DuoGreen) {
                 Text("Maîtrise ${masteryTier(summary.masteryProgress)}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                DuoProgressBar(summary.masteryProgress)
+                DeckCardTypesProgress(summary)
                 Text("${summary.masteredCount} maîtrisées sur ${summary.totalCards} cartes · 🔥 ${summary.streak} jours de série")
                 Text("${summary.pendingCount} changements en attente", color = MaterialTheme.colorScheme.onPrimaryContainer)
         }
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Code d'invitation", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    SelectionContainer {
-                        Text(
-                            summary.deck.inviteCode.ifBlank { "Indisponible" },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    Text("Partagez ce code pour inviter des membres", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (summary.deck.inviteCode.isNotBlank()) {
-                    FilledTonalButton(onClick = {
-                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Code d'invitation", summary.deck.inviteCode))
-                        copied = true
-                    }) {
-                        Text(if (copied) "Copié ✓" else "Copier")
-                    }
-                }
-            }
-        }
-        DuoButton("Réviser · ${summary.dueCount} cartes", start, modifier = Modifier.fillMaxWidth())
-        DuoButton("+ Ajouter une carte", add, color = DuoBlue, edgeColor = DuoBlueEdge, modifier = Modifier.fillMaxWidth())
-        DuoButton("🏆 Classement du paquet", leaderboard, color = Color(0xFFFFC800), edgeColor = Color(0xFFE5A400), modifier = Modifier.fillMaxWidth())
+        OutlinedButton(onClick = editDailyLimit, modifier = Modifier.fillMaxWidth()) { Text("Nouvelles cartes / jour · ${state.dailyNewCardLimit}") }
+        DuoButton("Réviser · ${summary.reviewableCount} cartes", start, modifier = Modifier.fillMaxWidth())
+        DuoButton("Gérer les cartes", manageCards, color = DuoBlue, edgeColor = DuoBlueEdge, modifier = Modifier.fillMaxWidth())
         DuoButton("Importer un fichier .apkg", import, color = DuoBlue, edgeColor = DuoBlueEdge, modifier = Modifier.fillMaxWidth())
         OutlinedButton(onClick = { onEvent(DecksUiEvent.SyncDeck(summary.deck.id)) }, enabled = state.syncingDeckId != summary.deck.id, modifier = Modifier.fillMaxWidth()) { Text(if (state.syncingDeckId == summary.deck.id) "Synchronisation…" else "Synchroniser maintenant") }
+        OutlinedButton(onClick = remove, modifier = Modifier.fillMaxWidth()) { Text(if (summary.deck.ownerId == state.session?.userId) "Supprimer le paquet" else "Quitter le paquet", color = MaterialTheme.colorScheme.error) }
+        Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Code d'invitation", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SelectionContainer { Text(summary.deck.inviteCode.ifBlank { "Indisponible" }, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) }
+                }
+                if (summary.deck.inviteCode.isNotBlank()) FilledTonalButton(onClick = {
+                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Code d'invitation", summary.deck.inviteCode))
+                    copied = true
+                }) { Text(if (copied) "Copié ✓" else "Copier") }
+            }
+        }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         state.notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+    }
+}
+
+@Composable
+private fun DeckCardTypesProgress(summary: DeckSummary) {
+    val segments = listOf(
+        Triple("Rouge · Réapprentissage", summary.relearningCardCount, DuoRed),
+        Triple("Orange · Apprentissage", summary.learningCardCount, DuoOrange),
+        Triple("Révision", summary.reviewCardCount, DuoGreen),
+        Triple("Nouvelles", summary.newCardCount, DuoBlue),
+    ).filter { it.second > 0 }
+    val progress = summary.masteryProgress.coerceIn(0f, 1f)
+    val progressPercent = (progress * 100).roundToInt()
+    Box(
+        Modifier.fillMaxWidth().height(14.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
+            .semantics {
+                contentDescription = "Progression maîtrisée : $progressPercent %"
+                progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
+            },
+    ) {
+        if (segments.isNotEmpty() && progress > 0f) Row(
+            Modifier.fillMaxWidth(progress).height(14.dp).clip(CircleShape),
+        ) {
+            segments.forEach { (label, count, color) ->
+                Box(
+                    Modifier.weight(count.toFloat()).fillMaxSize().background(color)
+                        .semantics { contentDescription = "$label : $count cartes" },
+                )
+            }
+        }
     }
 }
 
@@ -333,21 +457,37 @@ private fun DeckEntryDialog(dialog: DeckDialog, onDismiss: () -> Unit, onCreate:
 fun ReviewScreen(state: ReviewUiState, onEvent: (ReviewUiEvent) -> Unit, onBack: () -> Unit = {}) {
     val haptics = LocalHapticFeedback.current
     val card = state.current
-    var reportReason by remember { mutableStateOf("") }
     LaunchedEffect(state.floatingXp) {
         if (state.floatingXp != null) { delay(950); onEvent(ReviewUiEvent.ClearFloatingXp) }
     }
     Scaffold { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
+                Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = onBack) { Text("‹") }
                         Text("SESSION", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     }
                     Text("${state.totalCards - state.cards.size} / ${state.totalCards} cartes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.canUndo) {
+                        Surface(
+                            onClick = { onEvent(ReviewUiEvent.Undo) },
+                            enabled = !state.loading,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.semantics { contentDescription = "Revenir à la carte précédente" },
+                        ) {
+                            Text(
+                                "↩",
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
                     ComboBadge(state.combo)
                     Text("⚡ ${state.xp} XP", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
                 }
@@ -359,6 +499,21 @@ fun ReviewScreen(state: ReviewUiState, onEvent: (ReviewUiEvent) -> Unit, onBack:
                 state.loading && card == null -> CircularProgressIndicator(Modifier.padding(40.dp))
                 state.finished -> Column(Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     when {
+                        state.singleCardMode -> {
+                            Text("✅", fontSize = 40.sp)
+                            Text("Carte révisée !", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                            DuoStatPill("⚡ ${state.xp} XP gagnés · 🔥 x${"%.1f".format(comboMultiplier(state.combo))}")
+                            Spacer(Modifier.height(12.dp))
+                            DuoButton("Retour aux cartes", onBack, modifier = Modifier.fillMaxWidth())
+                        }
+                        state.dailyLimitReached -> {
+                            Text("🎉 🎊 🥳", fontSize = 40.sp)
+                            Text("Toutes les cartes sont à jour", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                            Text("Vos cartes déjà apprises attendent leur prochaine révision. ${state.newCardsWaiting} nouvelles cartes seront proposées demain, selon votre limite quotidienne.", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                            DuoStatPill("⚡ ${state.xp} XP gagnés · 🔥 x${"%.1f".format(comboMultiplier(state.combo))}")
+                            Spacer(Modifier.height(12.dp))
+                            DuoButton("Réviser en avance", { onEvent(ReviewUiEvent.ReviewEarly) }, modifier = Modifier.fillMaxWidth())
+                        }
                         state.availableCards == 0 -> {
                             Text("📚", fontSize = 52.sp)
                             Text("Ce paquet est vide", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -382,40 +537,71 @@ fun ReviewScreen(state: ReviewUiState, onEvent: (ReviewUiEvent) -> Unit, onBack:
                             DuoButton("Réviser en avance", { onEvent(ReviewUiEvent.ReviewEarly) }, modifier = Modifier.fillMaxWidth())
                         }
                     }
+                    if (state.canUndo) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { onEvent(ReviewUiEvent.Undo) },
+                            enabled = !state.loading,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("↩ Revenir à la dernière carte") }
+                    }
                 }
                 card != null -> {
                     key(card.id) {
-                        CardFace(card, state.showingAnswer, Modifier.fillMaxWidth().weight(1f))
+                        CardFace(
+                            card = card,
+                            showingAnswer = state.showingAnswer,
+                            onEdit = { onEvent(ReviewUiEvent.OpenEdit) },
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                        )
                     }
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Start, verticalAlignment = Alignment.CenterVertically) {
                         Text("${card.memory.state.name.lowercase().replaceFirstChar(Char::uppercase)} · D_global ${"%.1f".format(card.globalDifficulty)}/10", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        TextButton(onClick = { onEvent(ReviewUiEvent.OpenFlag) }) { Text("Signaler / corriger") }
                     }
                     if (!state.showingAnswer) {
-                        DuoButton("Afficher la réponse", { onEvent(ReviewUiEvent.Flip) }, modifier = Modifier.fillMaxWidth())
+                        DuoButton("Afficher la réponse", { onEvent(ReviewUiEvent.Flip) }, enabled = !state.loading, modifier = Modifier.fillMaxWidth())
                     } else {
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            DuoButton("À revoir\n${state.intervalLabels[ReviewRating.AGAIN].orEmpty()}", { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.AGAIN)) }, color = DuoRed, edgeColor = Color(0xFFD93636), modifier = Modifier.weight(1f).height(66.dp))
-                            DuoButton("Difficile\n${state.intervalLabels[ReviewRating.HARD].orEmpty()}", { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.HARD)) }, color = DuoOrange, edgeColor = Color(0xFFD97F00), modifier = Modifier.weight(1f).height(66.dp))
-                            DuoButton("Bien\n${state.intervalLabels[ReviewRating.GOOD].orEmpty()}", { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.GOOD)) }, modifier = Modifier.weight(1f).height(66.dp))
-                            DuoButton("Facile\n${state.intervalLabels[ReviewRating.EASY].orEmpty()}", { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.EASY)) }, color = DuoBlue, edgeColor = DuoBlueEdge, modifier = Modifier.weight(1f).height(66.dp))
+                            DuoButton("À revoir ${state.intervalLabels[ReviewRating.AGAIN].orEmpty()}", { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.AGAIN)) }, enabled = !state.loading, color = DuoRed, edgeColor = Color(0xFFD93636), modifier = Modifier.weight(1f).height(48.dp), compact = true, singleLine = true)
+                            DuoButton("Difficile ${state.intervalLabels[ReviewRating.HARD].orEmpty()}", { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.HARD)) }, enabled = !state.loading, color = DuoOrange, edgeColor = Color(0xFFD97F00), modifier = Modifier.weight(1f).height(48.dp), compact = true, singleLine = true)
+                            DuoButton("Bien ${state.intervalLabels[ReviewRating.GOOD].orEmpty()}", { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.GOOD)) }, enabled = !state.loading, modifier = Modifier.weight(1f).height(48.dp), compact = true, singleLine = true)
+                            DuoButton("Facile ${state.intervalLabels[ReviewRating.EASY].orEmpty()}", { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onEvent(ReviewUiEvent.Rate(ReviewRating.EASY)) }, enabled = !state.loading, color = DuoBlue, edgeColor = DuoBlueEdge, modifier = Modifier.weight(1f).height(48.dp), compact = true, singleLine = true)
                         }
                     }
                     state.floatingXp?.let { FloatingXp(it) }
                 }
             }
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp)) }
-            if (state.reportSent) Text("Merci, le signalement a été envoyé.", color = MaterialTheme.colorScheme.primary)
         }
     }
-    if (state.showFlagDialog) FlagDialog(reportReason, { reportReason = it }, { onEvent(ReviewUiEvent.CloseFlag) }, { onEvent(ReviewUiEvent.SubmitFlag(reportReason)) }, state.reporting)
+    state.editState?.let { editState ->
+        EditReviewCardDialog(editState, onEvent)
+    }
 }
 
 @Composable
-private fun CardFace(card: ReviewCardUi, showingAnswer: Boolean, modifier: Modifier = Modifier) {
+private fun CardFace(
+    card: ReviewCardUi,
+    showingAnswer: Boolean,
+    onEdit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     var typedAnswer by remember(card.id) { mutableStateOf("") }
+    val multipleTypedAnswers = remember(card.id) { mutableStateMapOf<String, String>() }
     var zoomedImage by remember(card.id) { mutableStateOf<Bitmap?>(null) }
+    var inCardBrowserUrl by remember(card.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(showingAnswer) { inCardBrowserUrl = null }
+    val onOpenLink: (String) -> Unit = remember(context) {
+        { url ->
+            val scheme = runCatching { Uri.parse(url).scheme?.lowercase(Locale.ROOT) }.getOrNull()
+            if (scheme == "http" || scheme == "https") {
+                inCardBrowserUrl = url
+            } else {
+                openExternalUrl(context, url)
+            }
+        }
+    }
     val rotation by animateFloatAsState(if (showingAnswer) 180f else 0f, tween(430, easing = FastOutSlowInEasing), label = "cardFlip")
     val back = rotation > 90f
     val html = if (back) revealCloze(card.backHtml) else hideCloze(card.frontHtml)
@@ -423,6 +609,7 @@ private fun CardFace(card: ReviewCardUi, showingAnswer: Boolean, modifier: Modif
     val activeCss = if (back) (card.backCss ?: card.frontCss) else card.frontCss
     val embeddedMedia = remember(html) { CardHtmlDocumentBuilder.embeddedMediaReferences(html) }
     val extraMedia = remember(card.media, embeddedMedia) { card.media.filterNot { it in embeddedMedia } }
+    val scrollHtmlInWebView = inCardBrowserUrl != null || (!isRobolectricEnvironment() && card.cardType !in setOf("multiple", "audio", "drawing"))
 
     Card(
         modifier = modifier.padding(bottom = 4.dp).graphicsLayer { rotationY = rotation; cameraDistance = 16 * density },
@@ -430,32 +617,72 @@ private fun CardFace(card: ReviewCardUi, showingAnswer: Boolean, modifier: Modif
         colors = CardDefaults.cardColors(containerColor = if (back) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
     ) {
-        Column(Modifier.fillMaxSize().padding(22.dp).graphicsLayer { if (back) rotationY = 180f }.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Text(if (back) "RÉPONSE" else "CARTE", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.height(14.dp))
+        Column(
+            Modifier.fillMaxSize()
+                .padding(22.dp)
+                .graphicsLayer { if (back) rotationY = 180f },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (inCardBrowserUrl != null) {
+                InCardBrowser(
+                    initialUrl = inCardBrowserUrl!!,
+                    onClose = { inCardBrowserUrl = null },
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
+            } else {
+            Box(Modifier.fillMaxWidth()) {
+                Text(
+                    if (back) "RÉPONSE" else "CARTE",
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                Surface(
+                    onClick = onEdit,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .semantics { contentDescription = "Modifier la carte" },
+                ) {
+                    Text(
+                        "✎",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Column(
+                Modifier.fillMaxWidth()
+                    .weight(1f)
+                    .then(if (scrollHtmlInWebView) Modifier else Modifier.verticalScroll(rememberScrollState())),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
             if (card.cardType == "multiple") {
                 if (!back) {
-                    Text(card.frontText, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                    LinkifiedText(card.frontText, style = MaterialTheme.typography.titleLarge, onOpenLink = onOpenLink)
                     card.multipleFields.forEach { (id, label) ->
-                        var answer by remember(card.id, id) { mutableStateOf("") }
-                        OutlinedTextField(answer, { answer = it }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text(label) }, singleLine = true)
+                        OutlinedTextField(multipleTypedAnswers[id].orEmpty(), { multipleTypedAnswers[id] = it }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text(label) }, singleLine = true)
                     }
                 } else card.multipleAnswers.forEach { (label, answer) ->
-                    Text("$label : $answer", modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                    LinkifiedText("$label : $answer", modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp), style = MaterialTheme.typography.titleMedium, onOpenLink = onOpenLink)
                 }
             } else if (card.cardType == "audio") {
-                Text(card.frontText, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                LinkifiedText(card.frontText, style = MaterialTheme.typography.titleLarge, onOpenLink = onOpenLink)
                 if (!back) AudioAnswerControl()
-                else Text(card.backText.ifBlank { "Comparez votre réponse vocale." }, modifier = Modifier.padding(top = 12.dp), textAlign = TextAlign.Center)
+                else LinkifiedText(card.backText.ifBlank { "Comparez votre réponse vocale." }, modifier = Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyLarge, onOpenLink = onOpenLink)
                 if (back && card.media.isNotEmpty()) MediaRow(card.media)
             } else if (card.cardType == "drawing") {
-                Text(card.frontText, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                LinkifiedText(card.frontText, style = MaterialTheme.typography.titleLarge, onOpenLink = onOpenLink)
                 if (!back) DrawingAnswerCanvas()
-                else Text(card.backText.ifBlank { "Comparez votre dessin." }, modifier = Modifier.padding(top = 12.dp), textAlign = TextAlign.Center)
+                else LinkifiedText(card.backText.ifBlank { "Comparez votre dessin." }, modifier = Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyLarge, onOpenLink = onOpenLink)
                 if (back && card.media.isNotEmpty()) MediaRow(card.media)
             } else {
             if (isRobolectricEnvironment()) {
-                RichCardText(html, Modifier.fillMaxWidth())
+                RichCardText(html, Modifier.fillMaxWidth(), onOpenLink = onOpenLink)
             } else {
                 SandboxedCardWebView(
                     rawHtml = html,
@@ -470,6 +697,7 @@ private fun CardFace(card: ReviewCardUi, showingAnswer: Boolean, modifier: Modif
                             zoomedImage = BitmapFactory.decodeFile(file.path)
                         }
                     },
+                    onOpenLink = onOpenLink,
                     modifier = Modifier.fillMaxWidth().weight(1f),
                 )
             }
@@ -495,6 +723,8 @@ private fun CardFace(card: ReviewCardUi, showingAnswer: Boolean, modifier: Modif
             if (extraMedia.isNotEmpty()) {
                 Spacer(Modifier.height(16.dp))
                 MediaRow(extraMedia)
+            }
+            }
             }
             }
         }
@@ -598,13 +828,56 @@ private fun normalizeTypedAnswer(value: String): String =
     java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC).trim().replace(Regex("\\s+"), " ")
 
 @Composable
-private fun RichCardText(html: String, modifier: Modifier = Modifier) {
-    val spanned = remember(html) { HtmlCompat.fromHtml(html, HtmlCompat.FROM_HTML_MODE_COMPACT) }
-    val annotated = remember(spanned) { spanned.toAnnotated() }
+private fun LinkifiedText(
+    text: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign = TextAlign.Center,
+    onOpenLink: (String) -> Unit = {},
+) {
+    val linkColor = MaterialTheme.colorScheme.primary
+    val annotated = remember(text, linkColor, onOpenLink) {
+        val matches = CardHtmlDocumentBuilder.extractBareUrlMatches(text)
+        if (matches.isEmpty()) {
+            AnnotatedString(text)
+        } else {
+            buildAnnotatedString {
+                append(text)
+                val linkStyles = TextLinkStyles(style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))
+                matches.forEach { match ->
+                    addLink(
+                        LinkAnnotation.Url(
+                            url = match.url,
+                            styles = linkStyles,
+                            linkInteractionListener = { onOpenLink(match.url) },
+                        ),
+                        match.range.first,
+                        match.range.last + 1,
+                    )
+                }
+            }
+        }
+    }
+    Text(annotated, modifier = modifier, style = style, textAlign = textAlign)
+}
+
+@Composable
+private fun RichCardText(
+    html: String,
+    modifier: Modifier = Modifier,
+    onOpenLink: (String) -> Unit = {},
+) {
+    val linkColor = MaterialTheme.colorScheme.primary
+    val linkifiedHtml = remember(html) { CardHtmlDocumentBuilder.linkifyBareUrls(html) }
+    val spanned = remember(linkifiedHtml) { HtmlCompat.fromHtml(linkifiedHtml, HtmlCompat.FROM_HTML_MODE_COMPACT) }
+    val annotated = remember(spanned, linkColor, onOpenLink) { spanned.toAnnotated(linkColor, onOpenLink) }
     Text(annotated, modifier = modifier, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
 }
 
-private fun Spanned.toAnnotated(): AnnotatedString {
+private fun Spanned.toAnnotated(
+    linkColor: Color,
+    onOpenLink: (String) -> Unit,
+): AnnotatedString {
     val spanned = this
     val raw = spanned.toString()
     val trimmedLength = raw.trimEnd('\n', '\r').length
@@ -614,9 +887,25 @@ private fun Spanned.toAnnotated(): AnnotatedString {
             val start = spanned.getSpanStart(span).coerceIn(0, trimmedLength)
             val end = spanned.getSpanEnd(span).coerceIn(start, trimmedLength)
             if (start == end) return@forEach
+            if (span is URLSpan) {
+                val url = span.url.orEmpty()
+                val scheme = runCatching { Uri.parse(url).scheme?.lowercase(Locale.ROOT) }.getOrNull()
+                if (scheme in setOf("http", "https", "mailto")) {
+                    addLink(
+                        LinkAnnotation.Url(
+                            url = url,
+                            styles = TextLinkStyles(style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)),
+                            linkInteractionListener = { onOpenLink(url) },
+                        ),
+                        start,
+                        end,
+                    )
+                }
+                return@forEach
+            }
             val style = when (span) {
                 is StyleSpan -> SpanStyle(fontWeight = if (span.style and Typeface.BOLD != 0) FontWeight.Bold else FontWeight.Normal, fontStyle = if (span.style and Typeface.ITALIC != 0) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal)
-                is UnderlineSpan -> SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+                is UnderlineSpan -> SpanStyle(textDecoration = TextDecoration.Underline)
                 is ForegroundColorSpan -> SpanStyle(color = Color(span.foregroundColor))
                 else -> null
             }
@@ -670,19 +959,118 @@ private fun FloatingXp(xp: Int) {
 }
 
 @Composable
-fun FlagDialog(reason: String, onReason: (String) -> Unit, onDismiss: () -> Unit, onSubmit: () -> Unit, loading: Boolean = false) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Signaler ou proposer une correction") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Indiquez une erreur, un doublon ou la correction à apporter. Le signalement sera transmis au groupe.", style = MaterialTheme.typography.bodyMedium)
-                OutlinedTextField(reason, onReason, modifier = Modifier.fillMaxWidth(), label = { Text("Votre remarque") }, minLines = 3)
+private fun EditReviewCardDialog(
+    state: ReviewCardEditState,
+    onEvent: (ReviewUiEvent) -> Unit,
+) {
+    Dialog(
+        onDismissRequest = { if (!state.saving) onEvent(ReviewUiEvent.CloseEdit) },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Modifier la carte", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = state.front,
+                    onValueChange = { onEvent(ReviewUiEvent.EditFrontChanged(it)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            when (state.cardType) {
+                                "cloze" -> "Texte avec {{c1::réponse}}"
+                                "multiple", "audio", "drawing" -> "Consigne"
+                                else -> "Recto"
+                            },
+                        )
+                    },
+                    minLines = 3,
+                    enabled = !state.saving,
+                )
+                if (state.cardType == "multiple") {
+                    state.answerFields.forEachIndexed { index, field ->
+                        AnswerFieldCard(
+                            index = index,
+                            total = state.answerFields.size,
+                            field = field,
+                            onMove = { delta -> onEvent(ReviewUiEvent.EditMoveField(field.id, delta)) },
+                            onRemove = { onEvent(ReviewUiEvent.EditRemoveField(field.id)) },
+                            onLabelChanged = { onEvent(ReviewUiEvent.EditFieldLabelChanged(field.id, it)) },
+                            onAnswerChanged = { onEvent(ReviewUiEvent.EditFieldAnswerChanged(field.id, it)) },
+                        )
+                    }
+                    OutlinedButton(onClick = { onEvent(ReviewUiEvent.EditAddField) }, enabled = !state.saving) {
+                        Text("+ Ajouter un champ")
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = state.back,
+                        onValueChange = { onEvent(ReviewUiEvent.EditBackChanged(it)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = {
+                            Text("Verso / explication${if (state.cardType in listOf("audio", "drawing")) " (facultatif)" else ""}")
+                        },
+                        minLines = 3,
+                        enabled = !state.saving,
+                    )
+                }
+                OutlinedTextField(
+                    value = state.tags,
+                    onValueChange = { onEvent(ReviewUiEvent.EditTagsChanged(it)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Tags (séparés par des virgules)") },
+                    singleLine = true,
+                    enabled = !state.saving,
+                )
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = { onEvent(ReviewUiEvent.CloseEdit) }, enabled = !state.saving) {
+                        Text("Annuler")
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = { onEvent(ReviewUiEvent.SaveEdit) }, enabled = !state.saving) {
+                        Text(if (state.saving) "Enregistrement…" else "Enregistrer")
+                    }
+                }
             }
-        },
-        confirmButton = { Button(onSubmit, enabled = reason.isNotBlank() && !loading) { Text(if (loading) "Envoi…" else "Envoyer") } },
-        dismissButton = { TextButton(onDismiss) { Text("Annuler") } },
-    )
+        }
+    }
+}
+
+@Composable
+private fun AnswerFieldCard(
+    index: Int,
+    total: Int,
+    field: AnswerField,
+    onMove: (Int) -> Unit,
+    onRemove: () -> Unit,
+    onLabelChanged: (String) -> Unit,
+    onAnswerChanged: (String) -> Unit,
+) {
+    DuoCard(Modifier.fillMaxWidth(), accent = DuoBlue) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Champ ${index + 1}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+            TextButton(onClick = { onMove(-1) }, enabled = index > 0) { Text("↑") }
+            TextButton(onClick = { onMove(1) }, enabled = index < total - 1) { Text("↓") }
+            TextButton(onClick = onRemove, enabled = total > 2) { Text("Supprimer") }
+        }
+        OutlinedTextField(field.label, onLabelChanged, modifier = Modifier.fillMaxWidth(), label = { Text("Libellé du champ") }, singleLine = true)
+        OutlinedTextField(field.answer, onAnswerChanged, modifier = Modifier.fillMaxWidth(), label = { Text("Réponse attendue (verso)") }, singleLine = true)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -729,16 +1117,15 @@ fun CardEditorScreen(state: CardEditorUiState, onEvent: (CardEditorUiEvent) -> U
             item { OutlinedTextField(state.front, { onEvent(CardEditorUiEvent.FrontChanged(it)) }, modifier = Modifier.fillMaxWidth(), label = { Text(when(state.type) { "cloze" -> "Texte avec {{c1::réponse}}"; "multiple" -> "Consigne"; "audio", "drawing" -> "Consigne"; else -> "Recto" }) }, minLines = 3) }
             if (state.type == "multiple") {
                 itemsIndexed(state.answerFields, key = { _, field -> field.id }) { index, field ->
-                    DuoCard(Modifier.fillMaxWidth(), accent = DuoBlue) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Champ ${index + 1}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                            TextButton(onClick = { onEvent(CardEditorUiEvent.MoveField(field.id, -1)) }, enabled = index > 0) { Text("↑") }
-                            TextButton(onClick = { onEvent(CardEditorUiEvent.MoveField(field.id, 1)) }, enabled = index < state.answerFields.lastIndex) { Text("↓") }
-                            TextButton(onClick = { onEvent(CardEditorUiEvent.RemoveField(field.id)) }, enabled = state.answerFields.size > 2) { Text("Supprimer") }
-                        }
-                        OutlinedTextField(field.label, { onEvent(CardEditorUiEvent.FieldLabelChanged(field.id, it)) }, modifier = Modifier.fillMaxWidth(), label = { Text("Libellé du champ") }, singleLine = true)
-                        OutlinedTextField(field.answer, { onEvent(CardEditorUiEvent.FieldAnswerChanged(field.id, it)) }, modifier = Modifier.fillMaxWidth(), label = { Text("Réponse attendue (verso)") }, singleLine = true)
-                    }
+                    AnswerFieldCard(
+                        index = index,
+                        total = state.answerFields.size,
+                        field = field,
+                        onMove = { delta -> onEvent(CardEditorUiEvent.MoveField(field.id, delta)) },
+                        onRemove = { onEvent(CardEditorUiEvent.RemoveField(field.id)) },
+                        onLabelChanged = { onEvent(CardEditorUiEvent.FieldLabelChanged(field.id, it)) },
+                        onAnswerChanged = { onEvent(CardEditorUiEvent.FieldAnswerChanged(field.id, it)) },
+                    )
                 }
                 item { OutlinedButton(onClick = { onEvent(CardEditorUiEvent.AddField) }) { Text("+ Ajouter un champ") } }
             } else {
@@ -803,73 +1190,85 @@ fun LeaderboardScreen(
     showBackButton: Boolean = false,
 ) {
     val ranked = state.rankedEntries
+    val selectedWinner = ranked.firstOrNull { hasLeaderboardValue(it, state.metric) }
+    val myRank = ranked.indexOfFirst { it.userId == currentUserId }.takeIf { it >= 0 }?.plus(1)
+    val selectedDeckTitle = decks.firstOrNull { it.deck.id == state.deckId }?.deck?.title ?: "Paquet"
     Scaffold { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (showBackButton) TextButton(onClick = onBack) { Text("‹ Retour") }
-                    Text(if (state.globalMode) "🏆 Classement global" else "🏆 Classement du paquet", style = MaterialTheme.typography.headlineSmall)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (showBackButton) TextButton(onClick = onBack, modifier = Modifier.padding(start = (-12).dp)) { Text("‹ Retour") }
+                    Column(Modifier.weight(1f)) {
+                        Text("🏆 Classements", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
+                        Text("Chaque talent mérite sa place.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LeaderboardSelector("🌐 Global", selected = state.globalMode) { onEvent(LeaderboardUiEvent.SelectDeck(null)) }
-                    decks.forEach { deck ->
-                        LeaderboardSelector(deck.deck.title, selected = !state.globalMode && state.deckId == deck.deck.id) {
-                            onEvent(LeaderboardUiEvent.SelectDeck(deck.deck.id))
+                var scopeMenu by remember { mutableStateOf(false) }
+                Box {
+                    OutlinedButton(onClick = { scopeMenu = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text(if (state.globalMode) "🌍  Tous les paquets" else "📚  $selectedDeckTitle", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("⌄", fontSize = 18.sp)
+                    }
+                    DropdownMenu(expanded = scopeMenu, onDismissRequest = { scopeMenu = false }) {
+                        DropdownMenuItem(text = { Text("🌍 Tous les paquets") }, onClick = { scopeMenu = false; onEvent(LeaderboardUiEvent.SelectDeck(null)) })
+                        decks.forEach { deck ->
+                            DropdownMenuItem(text = { Text(deck.deck.title, maxLines = 1) }, onClick = { scopeMenu = false; onEvent(LeaderboardUiEvent.SelectDeck(deck.deck.id)) })
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    LeaderboardMetric.entries.filter { state.globalMode || it != LeaderboardMetric.TOTAL_XP }.forEach { metric ->
-                        LeaderboardSelector(metric.title, selected = state.metric == metric) {
-                            onEvent(LeaderboardUiEvent.SelectMetric(metric))
-                        }
-                    }
-                }
-                Text(metricDescription(state.metric), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
-            if (state.loading) item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+            if (state.loading && ranked.isEmpty()) item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
             state.error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-            if (!state.loading && ranked.isEmpty() && state.error == null) item { Text(if (state.globalMode) "Aucune statistique globale pour le moment." else "Pas encore de statistiques pour ce paquet.") }
-            if (ranked.isNotEmpty()) item {
-                Text("Podium", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val podium = listOf(1 to ranked.getOrNull(1), 0 to ranked.getOrNull(0), 2 to ranked.getOrNull(2))
-                    podium.forEach { (rank, member) ->
-                        if (member == null) Spacer(Modifier.weight(1f)) else Card(
-                            modifier = Modifier.weight(1f).height((if (rank == 0) 150 else 126).dp),
-                            colors = CardDefaults.cardColors(containerColor = when (rank) {
-                                0 -> Color(0xFFFFF1BC)
-                                1 -> Color(0xFFE7EEF1)
-                                else -> Color(0xFFFFE6D0)
-                            }),
-                        ) {
-                            Column(Modifier.fillMaxSize().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                Text(listOf("🥇", "🥈", "🥉")[rank], fontSize = 25.sp)
-                                Text(member.username + if (member.userId == currentUserId) " · toi" else "", maxLines = 1, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text(metricValue(member, state.metric), style = MaterialTheme.typography.bodySmall)
-                                if (state.metric == LeaderboardMetric.MATURE_RETENTION) {
-                                    DuoProgressBar((member.matureRetentionRate ?: 0.0).toFloat(), Modifier.padding(top = 5.dp), color = DuoGreen)
-                                }
+            if (!state.loading && ranked.isEmpty() && state.error == null) item {
+                DuoCard(Modifier.fillMaxWidth(), accent = DuoGold) {
+                    Text("Les réussites arrivent avec les premières révisions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(if (state.globalMode) "Révisez dans un paquet pour apparaître dans les classements." else "Les statistiques du groupe apparaîtront ici après quelques révisions.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (ranked.isNotEmpty()) {
+                if (ranked.size == 1) item {
+                    DuoCard(Modifier.fillMaxWidth(), accent = DuoBlue) {
+                        Text("Un beau départ !", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Invitez d’autres membres pour découvrir toutes les forces du groupe.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                item {
+                    AnimatedContent(
+                        targetState = state.metric to selectedWinner?.userId,
+                        transitionSpec = { (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 10 }) togetherWith fadeOut(tween(120)) using SizeTransform(clip = false) },
+                        label = "leaderboard-champion",
+                    ) { (metric, winnerId) ->
+                        val winner = state.entries.firstOrNull { it.userId == winnerId }?.takeIf { hasLeaderboardValue(it, metric) }
+                        if (winner == null) EmptyCategoryChampion(metric) else ChampionCard(winner, metric, LeaderboardRanking.sorted(state.entries, metric).indexOf(winner) + 1, currentUserId)
+                    }
+                }
+                item {
+                    Text("Talents du groupe", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                    Text("Les personnes en tête dans chaque catégorie", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                items(LeaderboardMetric.entries.chunked(2)) { rowMetrics ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        rowMetrics.forEach { metric ->
+                            val winner = state.entries.let { LeaderboardRanking.sorted(it, metric).firstOrNull { entry -> hasLeaderboardValue(entry, metric) } }
+                            CategoryWinnerCard(metric, winner, metric == state.metric, currentUserId, Modifier.weight(1f)) {
+                                onEvent(LeaderboardUiEvent.SelectMetric(metric))
                             }
                         }
+                        if (rowMetrics.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
-            }
-            if (ranked.size > 3) item { Text("Membres", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
-            itemsIndexed(ranked.drop(3), key = { _, member -> member.userId }) { index, member ->
-                val rank = index + 4
-                DuoCard(Modifier.fillMaxWidth(), accent = if (member.userId == currentUserId) DuoGreen else null) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("$rank. ${member.username}${if (member.userId == currentUserId) " · toi" else ""}", fontWeight = FontWeight.SemiBold)
-                            Text(metricValue(member, state.metric), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                        }
-                        if (state.metric == LeaderboardMetric.MATURE_RETENTION) {
-                            DuoProgressBar((member.matureRetentionRate ?: 0.0).toFloat())
-                            Text("${((member.matureRetentionRate ?: 0.0) * 100).roundToInt()} % · ${member.masteredCardsCount} cartes maîtrisées", style = MaterialTheme.typography.bodySmall)
-                        }
+                myRank?.let { place -> item {
+                    Text("Votre place : #$place sur ${ranked.size}", style = MaterialTheme.typography.labelLarge, color = DuoGreen, fontWeight = FontWeight.ExtraBold)
+                } }
+                item {
+                    Text("Classement complet · ${state.metric.title}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                    Text(metricDescription(state.metric), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
+                itemsIndexed(ranked, key = { _, member -> member.userId }) { index, member ->
+                    LeaderboardMemberRow(member, index + 1, state.metric, member.userId == currentUserId)
                 }
             }
             if (!state.globalMode) item {
@@ -879,6 +1278,127 @@ fun LeaderboardScreen(
             if (!state.globalMode) itemsIndexed(state.difficultCards.take(5), key = { _, card -> card.id }) { index, card -> DifficultCardRow(index + 1, card) }
         }
     }
+}
+
+@Composable
+private fun ChampionCard(member: LeaderboardEntry, metric: LeaderboardMetric, rank: Int, currentUserId: String?) {
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        elevation = CardDefaults.cardElevation(defaultElevation = 5.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFFFFF2C2), Color(0xFFFFFBEE)))).padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            LeaderboardAvatar(member, 64)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("🏆  ${metric.awardTitle}", color = Color(0xFF815900), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+                Text("#${rank} · ${member.username}${if (member.userId == currentUserId) " · vous" else ""}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(metricValue(member, metric), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, color = Color(0xFF513800))
+                Text(metricDescription(metric), style = MaterialTheme.typography.bodySmall, color = Color(0xFF66572F), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryWinnerCard(metric: LeaderboardMetric, winner: LeaderboardEntry?, selected: Boolean, currentUserId: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val tint = metric.categoryColor
+    Card(
+        modifier = modifier.heightIn(min = 106.dp).clickable(onClick = onClick),
+        shape = RoundedCornerShape(19.dp),
+        colors = CardDefaults.cardColors(containerColor = if (selected) tint.copy(alpha = .17f) else MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 3.dp else 1.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(metric.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold, color = tint)
+            if (winner == null) {
+                Text("En attente de données", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Text(winner.username + if (winner.userId == currentUserId) " · vous" else "", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(metricValue(winner, metric), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyCategoryChampion(metric: LeaderboardMetric) {
+    DuoCard(Modifier.fillMaxWidth(), accent = metric.categoryColor) {
+        Text(metric.awardTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("Cette statistique n’est pas encore mesurée.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun LeaderboardMemberRow(member: LeaderboardEntry, rank: Int, metric: LeaderboardMetric, isCurrentUser: Boolean) {
+    DuoCard(Modifier.fillMaxWidth(), accent = if (isCurrentUser) DuoGreen else null) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("#$rank", modifier = Modifier.width(38.dp), fontWeight = FontWeight.ExtraBold, color = if (rank == 1) Color(0xFF9B7000) else MaterialTheme.colorScheme.onSurfaceVariant)
+            LeaderboardAvatar(member, 42)
+            Column(Modifier.weight(1f)) {
+                Text(member.username + if (isCurrentUser) " · vous" else "", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (isCurrentUser) "Votre classement" else metric.title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(metricValue(member, metric), color = metric.categoryColor, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.End, maxLines = 2)
+        }
+        if (metric == LeaderboardMetric.MATURE_RETENTION) {
+            val displayedRetention = member.matureRetentionRate ?: member.overallRetentionRate
+            if (displayedRetention != null) {
+                DuoProgressBar(displayedRetention.toFloat(), color = DuoGreen)
+                val label = if (member.matureRetentionRate != null) {
+                    val overallSuffix = member.overallRetentionRate?.let { " · globale ${(it * 100).roundToInt()} %" } ?: ""
+                    "${(member.matureRetentionRate * 100).roundToInt()} % mature$overallSuffix · ${member.masteredCardsCount} cartes maîtrisées"
+                } else {
+                    "${(displayedRetention * 100).roundToInt()} % globale (cartes matures ≥ 21 j en attente) · ${member.masteredCardsCount} cartes maîtrisées"
+                }
+                Text(label, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeaderboardAvatar(member: LeaderboardEntry, size: Int) {
+    val avatarUrl = member.avatarUrl?.takeIf { it.startsWith("https://") }
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = avatarUrl) {
+        value = avatarUrl?.let { url -> withContext(Dispatchers.IO) { runCatching {
+            (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 3_000; readTimeout = 3_000 }.let { connection ->
+                connection.inputStream.use { BitmapFactory.decodeStream(it) }.also { connection.disconnect() }
+            }
+        }.getOrNull() } }
+    }
+    Box(Modifier.size(size.dp).clip(CircleShape).background(DuoBlue.copy(alpha = .18f)), contentAlignment = Alignment.Center) {
+        if (bitmap != null) Image(bitmap!!.asImageBitmap(), contentDescription = "Avatar de ${member.username}", modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        else Text(member.username.trim().split(Regex("\\s+")).take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifBlank { "?" }, color = DuoBlue, fontWeight = FontWeight.ExtraBold, fontSize = (size / 2.8f).sp)
+    }
+}
+
+private val LeaderboardMetric.awardTitle: String get() = when (this) {
+    LeaderboardMetric.TOTAL_XP -> "Étoile d’expérience"
+    LeaderboardMetric.WEIGHTED_MASTERY -> "Maître du paquet"
+    LeaderboardMetric.MATURE_RETENTION -> "Mémoire d’acier"
+    LeaderboardMetric.VELOCITY -> "Réponse éclair"
+    LeaderboardMetric.REGULARITY -> "Série la plus longue"
+    LeaderboardMetric.CONTRIBUTIONS -> "Contributeur vedette"
+}
+
+private val LeaderboardMetric.categoryColor: Color get() = when (this) {
+    LeaderboardMetric.TOTAL_XP -> DuoGold
+    LeaderboardMetric.WEIGHTED_MASTERY -> DuoGreen
+    LeaderboardMetric.MATURE_RETENTION -> DuoBlue
+    LeaderboardMetric.VELOCITY -> DuoOrange
+    LeaderboardMetric.REGULARITY -> DuoRed
+    LeaderboardMetric.CONTRIBUTIONS -> DuoPurple
+}
+
+private fun hasLeaderboardValue(member: LeaderboardEntry, metric: LeaderboardMetric) = when (metric) {
+    LeaderboardMetric.MATURE_RETENTION -> member.matureRetentionRate != null || member.overallRetentionRate != null
+    LeaderboardMetric.VELOCITY -> member.medianResponseMs > 0.0
+    else -> true
 }
 
 @Composable
@@ -908,8 +1428,8 @@ private fun DifficultCardRow(rank: Int, card: CardEntity) {
 private fun metricDescription(metric: LeaderboardMetric) = when (metric) {
     LeaderboardMetric.TOTAL_XP -> "XP cumulés depuis toutes vos révisions, puis maîtrise pondérée en départage."
     LeaderboardMetric.WEIGHTED_MASTERY -> "Points de maîtrise pondérés par la rétention mature et la difficulté des cartes."
-    LeaderboardMetric.MATURE_RETENTION -> "Réussite des cartes matures, étudiées depuis plus de 21 jours."
-    LeaderboardMetric.VELOCITY -> "Temps médian de réponse par carte; le plus rapide apparaît en premier."
+    LeaderboardMetric.MATURE_RETENTION -> "Réussite des cartes matures (≥ 21 j), ou rétention globale tant qu’aucune carte mature n’est révisée."
+    LeaderboardMetric.VELOCITY -> "Temps médian de réponse par carte (plafonné à 5 min) ; le plus rapide apparaît en premier."
     LeaderboardMetric.REGULARITY -> "Série actuelle, puis meilleur streak personnel sur ce paquet."
     LeaderboardMetric.CONTRIBUTIONS -> "Cartes du paquet commun adoptées par les autres membres."
 }
@@ -917,8 +1437,10 @@ private fun metricDescription(metric: LeaderboardMetric) = when (metric) {
 private fun metricValue(member: LeaderboardEntry, metric: LeaderboardMetric) = when (metric) {
     LeaderboardMetric.TOTAL_XP -> "⚡ ${member.totalDeckXp} XP"
     LeaderboardMetric.WEIGHTED_MASTERY -> "${"%.1f".format(member.weightedMasteryScore)} pts"
-    LeaderboardMetric.MATURE_RETENTION -> "${((member.matureRetentionRate ?: 0.0) * 100).roundToInt()} %"
-    LeaderboardMetric.VELOCITY -> "${"%.1f".format(member.medianResponseMs / 1000.0)} s"
+    LeaderboardMetric.MATURE_RETENTION -> member.matureRetentionRate?.let { "${(it * 100).roundToInt()} %" }
+        ?: member.overallRetentionRate?.let { "${(it * 100).roundToInt()} % (glob.)" }
+        ?: "Non mesuré"
+    LeaderboardMetric.VELOCITY -> if (member.medianResponseMs > 0.0) "${"%.1f".format(member.medianResponseMs / 1000.0)} s" else "Non mesuré"
     LeaderboardMetric.REGULARITY -> "🔥 ${member.currentStreak} · record ${member.longestStreak} j"
     LeaderboardMetric.CONTRIBUTIONS -> "${member.contributionScore} cartes"
 }

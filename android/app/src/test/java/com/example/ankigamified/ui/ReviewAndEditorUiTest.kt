@@ -6,8 +6,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performFirstLinkClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -20,6 +23,7 @@ import com.example.ankigamified.ui.screens.CardHtmlDocumentBuilder
 import com.example.ankigamified.ui.screens.ReviewScreen
 import com.example.ankigamified.ui.viewmodel.CardEditorUiEvent
 import com.example.ankigamified.ui.viewmodel.CardEditorUiState
+import com.example.ankigamified.ui.viewmodel.ReviewCardEditState
 import com.example.ankigamified.ui.viewmodel.ReviewCardUi
 import com.example.ankigamified.ui.viewmodel.ReviewUiEvent
 import com.example.ankigamified.ui.viewmodel.ReviewUiState
@@ -47,6 +51,24 @@ class ReviewAndEditorUiTest {
         }
 
         compose.onNodeWithText("Aucune carte n'est due aujourd'hui").assertIsDisplayed()
+        compose.onNodeWithText("Réviser en avance").assertIsDisplayed().performClick()
+        assertTrue(startedEarly)
+    }
+
+    @Test fun dailyNewCardLimitOffersAdvanceReviewInsteadOfBlockingTheSession() {
+        val state = ReviewUiState(
+            deckId = "deck", availableCards = 30,
+            newCardsRemainingToday = 0, newCardsWaiting = 10,
+        )
+        var startedEarly = false
+        compose.setContent {
+            MaterialTheme {
+                ReviewScreen(state, onEvent = { if (it == ReviewUiEvent.ReviewEarly) startedEarly = true })
+            }
+        }
+
+        compose.onNodeWithText("Toutes les cartes sont à jour").assertIsDisplayed()
+        compose.onNodeWithText("10 nouvelles cartes seront proposées demain", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Réviser en avance").assertIsDisplayed().performClick()
         assertTrue(startedEarly)
     }
@@ -96,6 +118,8 @@ class ReviewAndEditorUiTest {
         assertEquals(25, state.xp)
         compose.onNodeWithText("⚡ 25 XP").assertIsDisplayed()
         assertEquals("Question two", state.cards.first().frontText)
+        compose.onNodeWithText("Question two").assertIsDisplayed()
+        compose.onNodeWithText("Answer one").assertDoesNotExist()
     }
 
     @Test fun typedAnswerCardAcceptsPlainTextAndShowsExactMatchOnReveal() {
@@ -308,6 +332,209 @@ class ReviewAndEditorUiTest {
         } finally {
             mediaFile.delete()
         }
+    }
+
+    @Test fun cardHtmlDocumentBuilderLinkifiesBareUrlsWithoutCorruptingTagsOrExistingAnchors() {
+        val raw = """
+            Voir https://fr.wikipedia.org/wiki/Python_(langage).
+            Et <a href="https://example.com/a">https://example.com/a</a> ou (https://example.org/test?x=1&amp;y=2)!
+            <img src="https://appassets.androidplatform.net/media/abc.png" alt="https://ignored.example" />
+        """.trimIndent()
+        val linkified = CardHtmlDocumentBuilder.linkifyBareUrls(raw)
+        assertTrue(linkified.contains("""<a href="https://fr.wikipedia.org/wiki/Python_(langage)">https://fr.wikipedia.org/wiki/Python_(langage)</a>."""))
+        assertTrue(linkified.contains("""<a href="https://example.com/a">https://example.com/a</a>"""))
+        assertFalse(linkified.contains("""<a href="https://example.com/a"><a href="""))
+        assertTrue(linkified.contains("""(<a href="https://example.org/test?x=1&amp;y=2">https://example.org/test?x=1&amp;y=2</a>)!"""))
+        assertTrue(linkified.contains("""<img src="https://appassets.androidplatform.net/media/abc.png" alt="https://ignored.example" />"""))
+
+        val doc = CardHtmlDocumentBuilder.buildDocument(
+            rawHtml = "Consulter https://example.com/doc",
+            customCss = null,
+            isDark = true,
+            isBack = false,
+            textColorHex = "#EEEEEE",
+            mutedColorHex = "#AAAAAA",
+            accentColorHex = "#90CAF9",
+        )
+        assertTrue(doc.contains("""<a href="https://example.com/doc">https://example.com/doc</a>"""))
+        assertTrue(doc.contains("a:not(.anki-audio-btn):not(.anki-img-link)"))
+    }
+
+    @Test fun sandboxedWebViewClientDelegatesExternalLinksAndKeepsInternalMediaActions() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val opened = mutableListOf<String>()
+        val played = mutableListOf<String>()
+        val zoomed = mutableListOf<String>()
+        val client = com.example.ankigamified.ui.screens.SandboxedCardWebViewClient(
+            context = context,
+            onPlayAudio = { played += it },
+            onZoomImage = { zoomed += it },
+            onOpenLink = { opened += it },
+        )
+
+        fun req(uri: String) = object : android.webkit.WebResourceRequest {
+            override fun getUrl() = android.net.Uri.parse(uri)
+            override fun isForMainFrame() = true
+            override fun isRedirect() = false
+            override fun hasGesture() = true
+            override fun getMethod() = "GET"
+            override fun getRequestHeaders() = emptyMap<String, String>()
+        }
+
+        assertTrue(client.shouldOverrideUrlLoading(null, req("https://fr.wikipedia.org/wiki/Anki")))
+        assertTrue(client.shouldOverrideUrlLoading(null, req("http://example.com/guide")))
+        assertTrue(client.shouldOverrideUrlLoading(null, req("mailto:contact@example.com")))
+        assertTrue(client.shouldOverrideUrlLoading(null, req("https://appassets.androidplatform.net/card/1")))
+        assertTrue(client.shouldOverrideUrlLoading(null, req("javascript:alert(1)")))
+        assertTrue(client.shouldOverrideUrlLoading(null, req("anki-audio://abc.mp3")))
+        assertTrue(client.shouldOverrideUrlLoading(null, req("anki-zoom://def.png")))
+
+        assertEquals(
+            listOf("https://fr.wikipedia.org/wiki/Anki", "http://example.com/guide", "mailto:contact@example.com"),
+            opened,
+        )
+        assertEquals(listOf("abc.mp3"), played)
+        assertEquals(listOf("def.png"), zoomed)
+    }
+
+    @Test fun clickingCardLinkOpensInCardBrowserAndReturnsToCardOnClose() {
+        val card = sampleCard(
+            "link-card",
+            """<a href="https://fr.wikipedia.org/wiki/Anki">Wikipédia</a>""",
+            "https://developer.android.com/jetpack/compose",
+        )
+        var state by mutableStateOf(ReviewUiState(deckId = "deck", cards = listOf(card), totalCards = 1))
+        compose.setContent {
+            MaterialTheme {
+                ReviewScreen(state, onEvent = { if (it == ReviewUiEvent.Flip) state = state.copy(showingAnswer = true) })
+            }
+        }
+
+        compose.onNodeWithText("Wikipédia").assertIsDisplayed().performFirstLinkClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("✕ Carte").assertIsDisplayed()
+        compose.onNodeWithText("Ouvrir ↗").assertIsDisplayed()
+        compose.onNodeWithText("https://fr.wikipedia.org/wiki/Anki").assertIsDisplayed()
+
+        compose.onNodeWithText("✕ Carte").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Wikipédia").assertIsDisplayed()
+
+        compose.onNodeWithText("Afficher la réponse").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        compose.onNodeWithText("https://developer.android.com/jetpack/compose").assertIsDisplayed().performFirstLinkClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("✕ Carte").assertIsDisplayed()
+        compose.onNodeWithText("https://developer.android.com/jetpack/compose").assertIsDisplayed()
+    }
+
+    @Test fun reviewScreenHidesReportButtonAndSupportsEditingCardContentFromTopRightButton() {
+        val card = sampleCard("edit-card", "Question initiale", "Réponse initiale")
+        var state by mutableStateOf(ReviewUiState(deckId = "deck", cards = listOf(card), totalCards = 1))
+        compose.setContent {
+            MaterialTheme {
+                ReviewScreen(state, onEvent = { event ->
+                    state = when (event) {
+                        ReviewUiEvent.OpenEdit -> state.copy(
+                            editState = ReviewCardEditState(
+                                cardId = card.id,
+                                cardType = card.cardType,
+                                front = state.cards.first().frontText,
+                                back = state.cards.first().backText,
+                            ),
+                        )
+                        ReviewUiEvent.CloseEdit -> state.copy(editState = null)
+                        is ReviewUiEvent.EditFrontChanged -> state.copy(editState = state.editState?.copy(front = event.value))
+                        is ReviewUiEvent.EditBackChanged -> state.copy(editState = state.editState?.copy(back = event.value))
+                        ReviewUiEvent.SaveEdit -> {
+                            val edit = state.editState!!
+                            state.copy(
+                                cards = state.cards.map {
+                                    it.copy(
+                                        frontHtml = edit.front,
+                                        frontText = edit.front,
+                                        backHtml = edit.back,
+                                        backText = edit.back,
+                                    )
+                                },
+                                editState = null,
+                            )
+                        }
+                        ReviewUiEvent.Flip -> state.copy(showingAnswer = true)
+                        else -> state
+                    }
+                })
+            }
+        }
+
+        compose.onNodeWithText("Signaler / corriger").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Modifier la carte").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Modifier la carte").assertIsDisplayed()
+        compose.onNodeWithText("Recto").performTextReplacement("Question corrigée")
+        compose.onNodeWithText("Verso / explication").performTextReplacement("Réponse corrigée")
+        compose.onNodeWithText("Enregistrer").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Question corrigée").assertIsDisplayed()
+        compose.onNodeWithText("Afficher la réponse").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        compose.onNodeWithText("Réponse corrigée").assertIsDisplayed()
+    }
+
+    @Test fun undoButtonAppearsAfterRatingAndRestoresCardAtDifficultyButtons() {
+        val first = sampleCard("one", "Question one", "Answer one")
+        val second = sampleCard("two", "Question two", "Answer two")
+        var state by mutableStateOf(
+            ReviewUiState(
+                deckId = "deck", cards = listOf(first, second), totalCards = 2,
+                intervalLabels = mapOf(ReviewRating.AGAIN to "5 min", ReviewRating.HARD to "1 h", ReviewRating.GOOD to "5 h", ReviewRating.EASY to "1 j"),
+            ),
+        )
+        compose.setContent {
+            MaterialTheme {
+                ReviewScreen(state, onEvent = { event ->
+                    state = when (event) {
+                        ReviewUiEvent.Flip -> state.copy(showingAnswer = true)
+                        is ReviewUiEvent.Rate -> state.copy(cards = state.cards.drop(1), combo = state.combo + 1, xp = state.xp + 25, showingAnswer = false, canUndo = true)
+                        ReviewUiEvent.Undo -> state.copy(cards = listOf(first) + state.cards, combo = 0, xp = 0, showingAnswer = true, canUndo = false)
+                        else -> state
+                    }
+                })
+            }
+        }
+
+        compose.onNodeWithContentDescription("Revenir à la carte précédente").assertDoesNotExist()
+        compose.onNodeWithText("Afficher la réponse").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Bien 5 h").assertIsDisplayed().performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Question two").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Revenir à la carte précédente").assertIsDisplayed().performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Answer one").assertIsDisplayed()
+        compose.onNodeWithText("Bien 5 h").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Revenir à la carte précédente").assertDoesNotExist()
+    }
+
+    @Test fun undoActionRemainsAvailableOnFinishedScreenAfterLastCard() {
+        var undoTriggered = false
+        val state = ReviewUiState(deckId = "deck", totalCards = 1, availableCards = 1, canUndo = true)
+        compose.setContent {
+            MaterialTheme {
+                ReviewScreen(state, onEvent = { if (it == ReviewUiEvent.Undo) undoTriggered = true })
+            }
+        }
+
+        compose.onNodeWithText("↩ Revenir à la dernière carte").assertIsDisplayed().performClick()
+        assertTrue(undoTriggered)
     }
 
     private fun sampleCard(id: String, front: String, back: String) = ReviewCardUi(

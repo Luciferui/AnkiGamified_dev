@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.ankigamified.data.local.AppDatabase
 import com.example.ankigamified.data.local.CardEntity
+import com.example.ankigamified.data.local.PendingCardMutationEntity
 import com.example.ankigamified.data.local.ReviewLogEntity
 import com.example.ankigamified.data.local.SyncStatus
 import com.example.ankigamified.data.local.UserCardStateEntity
@@ -19,6 +20,7 @@ import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.runBlocking
@@ -44,6 +46,56 @@ class DeltaSyncRepositoryTest {
     private val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
 
     @After fun closeDb() = database.close()
+
+    @Test fun reviewQueuePlacesDueReviewedCardsBeforeNewCards() = runBlocking {
+        val now = 1_000_000L
+        val deckId = "queue-deck"
+        val userId = "queue-user"
+        database.cardDao().upsertAll(
+            listOf(
+                CardEntity("new", deckId, frontJson = "{\"text\":\"new\"}", backJson = "{\"text\":\"answer\"}", createdAt = 1, updatedAt = 1),
+                CardEntity("reviewed", deckId, frontJson = "{\"text\":\"reviewed\"}", backJson = "{\"text\":\"answer\"}", createdAt = 2, updatedAt = 2),
+            ),
+        )
+        database.userCardStateDao().upsertAll(
+            listOf(
+                UserCardStateEntity(userId, "new", deckId, reps = 0, dueAt = now - 20, updatedAt = 1),
+                UserCardStateEntity(userId, "reviewed", deckId, reps = 2, stability = 2.0, dueAt = now - 10, updatedAt = 2),
+            ),
+        )
+
+        val queue = database.userCardStateDao().dueQueue(userId, deckId, now)
+
+        assertEquals(listOf("reviewed", "new"), queue.map { it.cardId })
+    }
+
+    @Test fun dailyIntroductionCountIncludesOnlyCardsFirstReviewedToday() = runBlocking {
+        val dayStart = 500_000L
+        fun log(id: String, cardId: String, reviewedAt: Long) = ReviewLogEntity(
+            id = id, userId = "daily-user", cardId = cardId, deckId = "daily-deck",
+            rating = 3, responseTimeMs = 1_000, reviewedAt = reviewedAt,
+        )
+        database.reviewLogDao().insert(log("old-review", "old-card", dayStart - 1))
+        database.reviewLogDao().insert(log("old-card-today", "old-card", dayStart + 1))
+        database.reviewLogDao().insert(log("new-card-first", "new-card", dayStart + 2))
+        database.reviewLogDao().insert(log("new-card-again", "new-card", dayStart + 3))
+
+        assertEquals(1, database.reviewLogDao().newCardsIntroducedSince("daily-user", "daily-deck", dayStart))
+    }
+
+    @Test fun dailyNewCardLimitIsStoredPerUserAndDeck() {
+        val repository = AppRepository(
+            context,
+            database,
+            SupabaseRemoteDataSource(SupabaseConfig("https://example.test", "anon") { "jwt" }),
+            scheduleSyncWork = false,
+        )
+        val userId = "daily-limit-test-user"
+        assertEquals(AppRepository.DEFAULT_DAILY_NEW_CARD_LIMIT, repository.dailyNewCardLimit(userId, "deck-a"))
+        repository.setDailyNewCardLimit(userId, "deck-a", 7)
+        assertEquals(7, repository.dailyNewCardLimit(userId, "deck-a"))
+        assertEquals(AppRepository.DEFAULT_DAILY_NEW_CARD_LIMIT, repository.dailyNewCardLimit(userId, "deck-b"))
+    }
 
     @Test fun catalogRpcDtosDecodeSnakeCaseAndCatalogJoinCachesDeckAndCardsInRoom() = runBlocking {
         val requests = mutableListOf<String>()
@@ -200,6 +252,183 @@ class DeltaSyncRepositoryTest {
             }
         } finally {
             mediaFile.delete()
+            http.close()
+        }
+    }
+
+    @Test fun profileRequestsAlwaysUseTheNewlyAuthenticatedUserToken() = runBlocking {
+        val requests = mutableListOf<Pair<String, String?>>()
+        val http = HttpClient(MockEngine { request ->
+            requests += request.method.value to request.headers[HttpHeaders.Authorization]
+            respond(
+                "[{\"id\":\"user-1\",\"username\":\"Mina\"}]",
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }) {
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+        }
+        try {
+            val remote = SupabaseRemoteDataSource(SupabaseConfig("https://example.test", "anon") { null }, http)
+            remote.profile("user-1", "fresh-signup-token")
+            remote.updateProfile("user-1", "Mina", "fresh-signup-token")
+
+            assertEquals(
+                listOf(
+                    "GET" to "Bearer fresh-signup-token",
+                    "PATCH" to "Bearer fresh-signup-token",
+                ),
+                requests,
+            )
+        } finally {
+            http.close()
+        }
+    }
+
+    @Test fun updateCardPersistsOfflineMutationIncrementingVersionAndPreservingMediaAndCss() = runBlocking {
+        val deckId = "edit-deck"
+        val cardId = "edit-card"
+        val userId = "edit-user"
+        val mediaRef = "d".repeat(64) + ".png"
+        database.cardDao().upsert(
+            CardEntity(
+                id = cardId,
+                deckId = deckId,
+                authorId = userId,
+                cardType = "basic",
+                frontJson = """{"text":"Ancien recto","html":"<div class=\"k\"><b>Ancien</b> recto</div>","media":["$mediaRef"],"css":".k { color: red; }"}""",
+                backJson = """{"text":"Ancien verso","html":"Ancien verso","media":[]}""",
+                tagsJson = """["initial"]""",
+                version = 2,
+                createdAt = 100L,
+                updatedAt = 100L,
+            ),
+        )
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.OK) })
+        context.getSharedPreferences("supabase-session", Context.MODE_PRIVATE).edit()
+            .putString("access_token", "jwt")
+            .putString("user_id", userId)
+            .apply()
+        try {
+            val remote = SupabaseRemoteDataSource(SupabaseConfig("https://example.test", "anon") { "jwt" }, http)
+            val repository = AppRepository(context, database, remote, scheduleSyncWork = false)
+
+            val updated = repository.updateCard(
+                UpdatedCardInput(
+                    cardId = cardId,
+                    front = """<div class="k"><b>Nouveau</b> recto</div>""",
+                    back = "Nouveau verso\nligne 2",
+                    tags = listOf("corrigé", "v2"),
+                ),
+                userId = userId,
+            )
+
+            assertEquals(3, updated.version)
+            val frontObj = Json.parseToJsonElement(updated.frontJson).jsonObject
+            val backObj = Json.parseToJsonElement(updated.backJson).jsonObject
+            assertEquals("Nouveau recto", frontObj["text"]?.jsonPrimitive?.content)
+            assertEquals("""<div class="k"><b>Nouveau</b> recto</div>""", frontObj["html"]?.jsonPrimitive?.content)
+            assertTrue(frontObj["media"].toString().contains(mediaRef))
+            assertEquals(".k { color: red; }", frontObj["css"]?.jsonPrimitive?.content)
+            assertEquals("Nouveau verso\nligne 2", backObj["text"]?.jsonPrimitive?.content)
+            assertEquals("Nouveau verso<br>ligne 2", backObj["html"]?.jsonPrimitive?.content)
+            assertEquals("""["corrigé","v2"]""", updated.tagsJson)
+
+            val mutations = database.pendingCardMutationDao().pending(deckId)
+            assertEquals(1, mutations.size)
+            assertEquals(cardId, mutations.first().cardId)
+            assertTrue(mutations.first().payloadJson.contains("\"version\":3"))
+        } finally {
+            http.close()
+        }
+    }
+
+    @Test fun syncDeckReassignsDeletedAuthorOnForeignKeyConflictAndIsolatesUserReviews() = runBlocking {
+        val deckId = "recovery-deck"
+        val activeUserId = "active-user"
+        val deletedAuthorId = "deleted-author"
+        val now = 2_000_000L
+        database.cardDao().upsert(CardEntity("c1", deckId, authorId = deletedAuthorId, frontJson = """{"text":"Q"}""", backJson = """{"text":"A"}""", createdAt = now, updatedAt = now))
+        database.pendingCardMutationDao().insert(
+            PendingCardMutationEntity(
+                id = "mut-1",
+                deckId = deckId,
+                cardId = "c1",
+                payloadJson = """{"id":"c1","deck_id":"$deckId","author_id":"$deletedAuthorId","card_type":"basic","front_json":{"text":"Q"},"back_json":{"text":"A"},"tags":[]}""",
+                createdAt = now,
+            ),
+        )
+        database.reviewLogDao().insert(ReviewLogEntity("rev-active", activeUserId, "c1", deckId, 3, 1000, reviewedAt = now))
+        database.reviewLogDao().insert(ReviewLogEntity("rev-other", deletedAuthorId, "c1", deckId, 3, 1000, reviewedAt = now + 1))
+
+        val cardBodies = mutableListOf<String>()
+        var syncDeltaBody = ""
+        val http = HttpClient(MockEngine { request ->
+            val body = (request.body as? OutgoingContent.ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+            when (request.url.encodedPath) {
+                "/rest/v1/cards" -> {
+                    cardBodies += body
+                    if (cardBodies.size == 1) {
+                        respond(
+                            """{"code":"23503","message":"insert or update on table \"cards\" violates foreign key constraint \"cards_author_id_fkey\""}""",
+                            HttpStatusCode.Conflict,
+                            headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    } else {
+                        respond("", HttpStatusCode.Created, headersOf(HttpHeaders.ContentType, "application/json"))
+                    }
+                }
+                "/rest/v1/rpc/sync_delta" -> {
+                    syncDeltaBody = body
+                    respond("""{"server_time":"2026-12-28T20:00:00Z","cards":[],"user_card_states":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+                else -> error("Unexpected path: ${request.url.encodedPath}")
+            }
+        }) {
+            expectSuccess = true
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+        }
+        try {
+            val remote = SupabaseRemoteDataSource(SupabaseConfig("https://example.test", "anon") { "jwt" }, http)
+            DeltaSyncRepository(context, database, remote, activeUserId, scheduleWork = false).syncDeck(deckId)
+
+            assertEquals(2, cardBodies.size)
+            assertTrue(cardBodies[0].contains(deletedAuthorId))
+            assertTrue(cardBodies[1].contains(activeUserId))
+            assertTrue(database.pendingCardMutationDao().pending(deckId).isEmpty())
+            assertTrue(syncDeltaBody.contains("rev-active"))
+            assertTrue(!syncDeltaBody.contains("rev-other"))
+            assertEquals(SyncStatus.SYNCED, database.reviewLogDao().getById("rev-active")?.syncStatus)
+            assertEquals(SyncStatus.PENDING_PUSH, database.reviewLogDao().getById("rev-other")?.syncStatus)
+        } finally {
+            http.close()
+        }
+    }
+
+    @Test fun signOutClearsLocalDatabaseAndUpdateUsernameRecreatesDeletedProfile() = runBlocking {
+        val userId = "recreate-user"
+        val now = 3_000_000L
+        database.cardDao().upsert(CardEntity("c-old", "d-old", frontJson = "{}", backJson = "{}", createdAt = now, updatedAt = now))
+        val methods = mutableListOf<String>()
+        val http = HttpClient(MockEngine { request ->
+            methods += "${request.method.value} ${request.url.encodedPath}"
+            val responseBody = if (request.method.value == "PATCH") "[]" else """[{"id":"$userId","username":"Marcel"}]"""
+            respond(responseBody, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }) {
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+        }
+        try {
+            val remote = SupabaseRemoteDataSource(SupabaseConfig("https://example.test", "anon") { "jwt" }, http)
+            val repository = AppRepository(context, database, remote, scheduleSyncWork = false)
+
+            val updated = repository.updateUsername(AppSession(userId, "a@b.c", "jwt", null, null), "Marcel")
+            assertEquals("Marcel", updated.username)
+            assertEquals(listOf("PATCH /rest/v1/profiles", "POST /rest/v1/profiles"), methods)
+
+            repository.signOut()
+            assertEquals(null, database.cardDao().get("c-old"))
+            assertEquals(null, repository.session())
+        } finally {
             http.close()
         }
     }

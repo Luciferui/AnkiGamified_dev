@@ -21,11 +21,16 @@ import com.example.ankigamified.BuildConfig
 import com.example.ankigamified.data.remote.CardDto
 import com.example.ankigamified.data.remote.RemoteStateDto
 import com.example.ankigamified.data.remote.ReviewDto
-import com.example.ankigamified.data.remote.SupabaseConfig
 import com.example.ankigamified.data.remote.SupabaseRemoteDataSource
 import com.example.ankigamified.data.remote.SyncDeltaRequest
 import com.example.ankigamified.data.remote.UserCardStateDto
+import io.ktor.client.plugins.ClientRequestException
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import java.io.File
 import java.time.Instant
 import java.util.UUID
@@ -89,7 +94,19 @@ class DeltaSyncRepository(
 
         val mutations = database.pendingCardMutationDao().pending(deckId)
         mutations.forEach { mutation ->
-            remote.uploadCard(mutation.payloadJson)
+            try {
+                remote.uploadCard(mutation.payloadJson)
+            } catch (error: ClientRequestException) {
+                val body = runCatching { error.response.bodyAsText() }.getOrDefault("")
+                if (error.response.status == HttpStatusCode.Conflict &&
+                    (body.contains("23503") || body.contains("cards_author_id_fkey"))
+                ) {
+                    // Recover if an offline mutation references an author whose profile was deleted.
+                    remote.uploadCard(reassignAuthor(mutation.payloadJson, userId))
+                } else {
+                    throw error
+                }
+            }
             database.pendingCardMutationDao().markSynced(listOf(mutation.id))
         }
 
@@ -98,7 +115,7 @@ class DeltaSyncRepository(
         var pendingReviews: List<ReviewLogEntity>
         var response: com.example.ankigamified.data.remote.SyncDeltaResponse
         do {
-            pendingReviews = database.reviewLogDao().pending(deckId, 500)
+            pendingReviews = database.reviewLogDao().pendingForUser(userId, deckId, 500)
             val states = if (pendingReviews.isEmpty()) emptyList() else
                 database.userCardStateDao().forCards(userId, pendingReviews.map { it.cardId }.distinct())
             response = remote.syncDelta(
@@ -138,6 +155,16 @@ class DeltaSyncRepository(
         if (!target.exists()) file.copyTo(target)
         database.syncDao().upsertMedia(LocalMediaEntity("$hash.$extension", target.absolutePath, false, contentType))
         return "$hash.$extension"
+    }
+
+    private fun reassignAuthor(payloadJson: String, fallbackUserId: String): String {
+        val obj = Json.parseToJsonElement(payloadJson).jsonObject
+        return buildJsonObject {
+            obj.forEach { (key, value) ->
+                if (key == "author_id") put(key, fallbackUserId) else put(key, value)
+            }
+            if ("author_id" !in obj) put("author_id", fallbackUserId)
+        }.toString()
     }
 
     companion object {
@@ -186,12 +213,16 @@ internal fun String.toEpochMillis(): Long = Instant.parse(this).toEpochMilli()
 class DeltaSyncWorker(appContext: Context, params: androidx.work.WorkerParameters) : androidx.work.CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result = runCatching {
         val preferences = applicationContext.getSharedPreferences("supabase-session", Context.MODE_PRIVATE)
-        val token = preferences.getString("access_token", null)
         val userId = preferences.getString("user_id", null) ?: error("No authenticated user")
-        val config = SupabaseConfig(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY) { token }
+        val config = SupabaseRemoteDataSource.sessionConfig(
+            applicationContext,
+            BuildConfig.SUPABASE_URL,
+            BuildConfig.SUPABASE_ANON_KEY,
+        )
         val db = androidx.room.Room.databaseBuilder(applicationContext, AppDatabase::class.java, "anki-gamified.db").build()
         val repo = DeltaSyncRepository(applicationContext, db, SupabaseRemoteDataSource(config), userId)
-        val decks = db.deckDao().all()
+        val memberDeckIds = db.deckMemberDao().forUser(userId).map { it.deckId }.toSet()
+        val decks = db.deckDao().all().filter { it.id in memberDeckIds }
         decks.forEach { repo.syncDeck(it.id) }
         db.close()
         Result.success()

@@ -713,6 +713,7 @@ def test_get_deck_leaderboard_all_metrics_exact(
         assert alice_row["total_cards_reviewed"] == 3
         assert alice_row["weighted_mastery_score"] == pytest.approx(diffs[c1] + diffs[c2], abs=1e-6)
         assert alice_row["mature_retention_rate"] == pytest.approx(2.0 / 3.0, abs=1e-6)
+        assert alice_row["overall_retention_rate"] == pytest.approx(3.0 / 4.0, abs=1e-6)
         assert alice_row["median_response_ms"] == pytest.approx(4000.0, abs=1e-6)
         assert alice_row["current_streak"] == 3
         assert alice_row["longest_streak"] == 3
@@ -724,6 +725,7 @@ def test_get_deck_leaderboard_all_metrics_exact(
         assert bob_row["total_cards_reviewed"] == 1  # c5_flagged is not active
         assert bob_row["weighted_mastery_score"] == pytest.approx(diffs[c1], abs=1e-6)
         assert bob_row["mature_retention_rate"] == pytest.approx(1.0, abs=1e-6)
+        assert bob_row["overall_retention_rate"] == pytest.approx(1.0, abs=1e-6)
         assert bob_row["median_response_ms"] == pytest.approx(4000.0, abs=1e-6)
         assert bob_row["current_streak"] == 1
         assert bob_row["longest_streak"] == 2
@@ -735,6 +737,7 @@ def test_get_deck_leaderboard_all_metrics_exact(
         assert charlie_row["total_cards_reviewed"] == 2
         assert charlie_row["weighted_mastery_score"] == pytest.approx(0.0, abs=1e-6)
         assert charlie_row["mature_retention_rate"] is None
+        assert charlie_row["overall_retention_rate"] == pytest.approx(1.0, abs=1e-6)
         assert charlie_row["median_response_ms"] == pytest.approx(1500.0, abs=1e-6)
         assert charlie_row["current_streak"] == 1
         assert charlie_row["longest_streak"] == 1
@@ -796,13 +799,15 @@ def test_global_leaderboard_metrics_include_every_profile_and_order_by_xp_then_m
         assert by_id[bob]["total_cards_reviewed"] == 1
         assert by_id[bob]["weighted_mastery_score"] > 0
         assert by_id[bob]["mature_retention_rate"] == pytest.approx(1.0)
-        assert by_id[bob]["median_response_ms"] == pytest.approx(20000.0)
+        assert by_id[bob]["overall_retention_rate"] == pytest.approx(1.0)
+        assert by_id[bob]["median_response_ms"] == pytest.approx(25000.0)
         assert by_id[bob]["current_streak"] == 4
         assert by_id[bob]["longest_streak"] == 9
         assert by_id[bob]["contribution_score"] == 0
         assert by_id[alice]["contribution_score"] == 1
         assert by_id[bob]["decks_count"] == 1
         assert by_id[empty]["total_cards_reviewed"] == 0
+        assert by_id[empty]["overall_retention_rate"] is None
         assert by_id[empty]["decks_count"] == 0
 
 

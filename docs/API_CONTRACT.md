@@ -104,7 +104,7 @@ Envoie les révisions effectuées hors-ligne, met à jour les états FSRS et ré
 
 ### `POST /rest/v1/rpc/get_global_leaderboard`
 
-Retourne tous les profils, y compris ceux sans révision. Le classement par défaut trie par `total_xp DESC`, puis `weighted_mastery_score DESC`. La maîtrise pondérée additionne la difficulté globale des cartes actives dont la rétention FSRS calculée est au moins 0,90 ; `mastered_cards_count` et `total_cards_reviewed` comptent les cartes actives distinctes avec état utilisateur. La rétention mature utilise les journaux espacés d'au moins 21 jours (`rating >= 2` est une réussite), la vélocité est la médiane des temps plafonnés à 20 000 ms, le streak est le maximum parmi les paquets et `decks_count` le nombre d'adhésions.
+Retourne tous les profils, y compris ceux sans révision. Le classement par défaut trie par `total_xp DESC`, puis `weighted_mastery_score DESC`. La maîtrise pondérée additionne la difficulté globale des cartes actives dont la rétention FSRS calculée est au moins 0,90 ; `mastered_cards_count` et `total_cards_reviewed` comptent les cartes actives distinctes avec état utilisateur. La rétention mature utilise les journaux espacés d'au moins 21 jours (`rating >= 2` est une réussite) ; `overall_retention_rate` calcule ce même taux de réussite sur l'ensemble des révisions (`rating >= 2`), disponible dès le premier jour (`null` si aucune révision). La vélocité est la médiane des temps plafonnés à 300 000 ms (5 min), le streak est le maximum parmi les paquets et `decks_count` le nombre d'adhésions.
 
 **Réponse `200 OK` :**
 
@@ -119,6 +119,7 @@ Retourne tous les profils, y compris ceux sans révision. Le classement par déf
     "mastered_cards_count": 28,
     "total_cards_reviewed": 45,
     "mature_retention_rate": 0.92,
+    "overall_retention_rate": 0.88,
     "median_response_ms": 1850.0,
     "current_streak": 7,
     "longest_streak": 14,
@@ -180,6 +181,7 @@ Les trois RPC sont en `SECURITY DEFINER` et accordées à `authenticated` et `se
     "mastered_cards_count": 28,
     "total_cards_reviewed": 45,
     "mature_retention_rate": 0.92,
+    "overall_retention_rate": 0.88,
     "median_response_ms": 1850.0,
     "current_streak": 7,
     "longest_streak": 14,
@@ -312,3 +314,5 @@ Les valeurs acceptées par `card_type` sont `basic`, `cloze`, `multiple`, `audio
 | `join_deck_from_catalog` | `p_deck_id` UUID ; retour booléen, jointure `member` idempotente |
 
 Les RPC de l’application sont `sync_delta` (`SyncDeltaRequest` / `SyncDeltaResponse`), `get_deck_leaderboard` (`LeaderboardEntry`), `get_global_leaderboard` (`GlobalLeaderboardEntry`), `get_decks_catalog` (`CatalogDeckDto`) et `join_deck_from_catalog`. `sync_push_reviews` et `sync_pull_delta` sont des fonctions auxiliaires appelées par `sync_delta` sous `SECURITY DEFINER` ; elles ne sont pas directement exécutables par `anon`, `authenticated` ou `service_role` et ne constituent pas des endpoints Android.
+
+La suppression d’une ligne dans `deck_members` permet à l’utilisateur connecté de quitter un paquet. La suppression d’un paquet via `DELETE /rest/v1/decks?id=eq.{deck_id}` est réservée à son propriétaire.

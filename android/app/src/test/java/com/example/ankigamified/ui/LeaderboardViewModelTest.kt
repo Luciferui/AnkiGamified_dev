@@ -72,6 +72,60 @@ class LeaderboardViewModelTest {
         }
     }
 
-    private fun member(name: String, mastery: Double, retention: Double?, median: Double, streak: Int, record: Int, contributions: Long) =
-        LeaderboardEntry("$name-id", name, null, mastery, 8, 12, retention, median, streak, record, contributions, 200)
+    @Test fun velocityPushesUnmeasuredZeroMedianPlayersToBottom() {
+        val entries = listOf(
+            member("Zero", 0.0, null, 0.0, 0, 0, 0),
+            member("Fast", 10.0, null, 4_200.0, 1, 1, 0),
+            member("Slow", 10.0, null, 18_500.0, 1, 1, 0),
+        )
+        val source = object : LeaderboardDataSource {
+            override suspend fun loadLeaderboard(deckId: String) = entries
+            override suspend fun loadMostDifficultCards(deckId: String) = emptyList<CardEntity>()
+        }
+        val viewModel = LeaderboardViewModel(source, entries)
+
+        viewModel.onEvent(LeaderboardUiEvent.SelectMetric(LeaderboardMetric.VELOCITY))
+        assertEquals(listOf("Fast", "Slow", "Zero"), viewModel.uiState.value.rankedEntries.map { it.username })
+    }
+
+    @Test fun retentionFallsBackToOverallRateWhenMatureRateIsMissing() {
+        val entries = listOf(
+            member("Alice", 10.0, null, 2_000.0, 1, 1, 0, overallRetention = .60),
+            member("Bob", 10.0, null, 2_000.0, 1, 1, 0, overallRetention = .90),
+            member("Cara", 10.0, null, 2_000.0, 1, 1, 0, overallRetention = null),
+        )
+        val source = object : LeaderboardDataSource {
+            override suspend fun loadLeaderboard(deckId: String) = entries
+            override suspend fun loadMostDifficultCards(deckId: String) = emptyList<CardEntity>()
+        }
+        val viewModel = LeaderboardViewModel(source, entries)
+
+        viewModel.onEvent(LeaderboardUiEvent.SelectMetric(LeaderboardMetric.MATURE_RETENTION))
+        assertEquals(listOf("Bob", "Alice", "Cara"), viewModel.uiState.value.rankedEntries.map { it.username })
+    }
+
+    private fun member(
+        name: String,
+        mastery: Double,
+        retention: Double?,
+        median: Double,
+        streak: Int,
+        record: Int,
+        contributions: Long,
+        overallRetention: Double? = null,
+    ) = LeaderboardEntry(
+        userId = "$name-id",
+        username = name,
+        avatarUrl = null,
+        weightedMasteryScore = mastery,
+        masteredCardsCount = 8,
+        totalCardsReviewed = 12,
+        matureRetentionRate = retention,
+        overallRetentionRate = overallRetention,
+        medianResponseMs = median,
+        currentStreak = streak,
+        longestStreak = record,
+        contributionScore = contributions,
+        totalDeckXp = 200,
+    )
 }

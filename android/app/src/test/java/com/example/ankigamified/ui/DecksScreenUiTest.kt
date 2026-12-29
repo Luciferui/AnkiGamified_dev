@@ -8,9 +8,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.ankigamified.data.AppRepository
@@ -28,6 +31,7 @@ import com.example.ankigamified.ui.viewmodel.DecksViewModel
 import com.example.ankigamified.ui.viewmodel.MainTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,10 +59,15 @@ class DecksScreenUiTest {
             masteredCount = 10,
             streak = 3,
             pendingCount = 0,
+            reviewableCount = 7,
+            newCardCount = 5,
+            learningCardCount = 2,
+            reviewCardCount = 10,
+            relearningCardCount = 3,
         )
         var state by mutableStateOf(
             DecksUiState(
-                session = AppSession("user-1", "test@example.com", "token", null),
+                session = AppSession("user-1", "test@example.com", "token", null, "Mina"),
                 decks = listOf(summary),
                 online = true,
             ),
@@ -75,20 +84,33 @@ class DecksScreenUiTest {
                         }
                     },
                     onStart = {},
-                    onAddCard = {},
-                    onLeaderboard = {},
+                    onManageCards = {},
                     onImport = {},
                 )
             }
         }
 
         compose.onNodeWithText("Mes paquets").assertIsDisplayed()
+        compose.onNodeWithText("Mina").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("test@example.com").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("Modifier mon pseudo").performClick()
+        compose.onNodeWithText("Votre pseudo").assertIsDisplayed()
+        compose.onNodeWithText("Annuler").performClick()
         compose.onNodeWithText(summary.deck.title, substring = true).performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithText("Code d'invitation").assertIsDisplayed()
-        compose.onNodeWithText("ab12cd34ef56").assertIsDisplayed()
-        compose.onNodeWithText("Copier").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Réviser · 7 cartes").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Gérer les cartes").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("+ Ajouter une carte").assertDoesNotExist()
+        compose.onNodeWithText("🏆 Classement du paquet").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Progression maîtrisée : 50 %").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Orange · Apprentissage : 2 cartes").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Rouge · Réapprentissage : 3 cartes").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Révision : 10 cartes").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Nouvelles : 5 cartes").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Code d'invitation").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("ab12cd34ef56").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Copier").performScrollTo().assertIsDisplayed().performClick()
         compose.waitForIdle()
 
         val clipboard = ApplicationProvider.getApplicationContext<Context>()
@@ -122,6 +144,39 @@ class DecksScreenUiTest {
             viewModel.onEvent(DecksUiEvent.BackToDecks)
             assertEquals(AppRoute.DECKS, viewModel.uiState.value.route)
             assertNull(viewModel.uiState.value.selectedDeckId)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun manageCardsNavigationReturnsFromEditorAndInspectCardToManageCards() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val remote = SupabaseRemoteDataSource(SupabaseConfig("https://example.invalid", "anon") { null })
+            val viewModel = DecksViewModel(app, AppRepository(app, db, remote, scheduleSyncWork = false))
+
+            viewModel.onEvent(DecksUiEvent.OpenDeck("deck-1"))
+            viewModel.onEvent(DecksUiEvent.OpenManageCards)
+            assertEquals(AppRoute.MANAGE_CARDS, viewModel.uiState.value.route)
+
+            viewModel.onEvent(DecksUiEvent.InspectCard("card-42"))
+            assertEquals(AppRoute.REVIEW, viewModel.uiState.value.route)
+            assertEquals("card-42", viewModel.uiState.value.selectedInspectCardId)
+
+            viewModel.onEvent(DecksUiEvent.BackToDecks)
+            assertEquals(AppRoute.MANAGE_CARDS, viewModel.uiState.value.route)
+            assertNull(viewModel.uiState.value.selectedInspectCardId)
+
+            viewModel.onEvent(DecksUiEvent.OpenEditor)
+            assertEquals(AppRoute.EDITOR, viewModel.uiState.value.route)
+
+            viewModel.onEvent(DecksUiEvent.BackToDecks)
+            assertEquals(AppRoute.MANAGE_CARDS, viewModel.uiState.value.route)
+
+            viewModel.onEvent(DecksUiEvent.BackToDecks)
+            assertEquals(AppRoute.DECKS, viewModel.uiState.value.route)
+            assertEquals("deck-1", viewModel.uiState.value.selectedDeckId)
         } finally {
             db.close()
         }

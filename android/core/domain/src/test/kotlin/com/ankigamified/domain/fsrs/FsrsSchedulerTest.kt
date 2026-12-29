@@ -21,8 +21,21 @@ class FsrsSchedulerTest {
         val intervals = scheduler.previewIntervals(newCard, globalDifficulty = 5.0)
         val values = ReviewRating.entries.map { intervals.getValue(it) }
         assertTrue(values.zipWithNext().all { (left, right) -> left < right })
+        assertEquals(FsrsScheduler.LEARNING_AGAIN_INTERVAL_DAYS, intervals.getValue(ReviewRating.AGAIN), 0.0)
+        assertEquals(FsrsScheduler.LEARNING_HARD_INTERVAL_DAYS, intervals.getValue(ReviewRating.HARD), 0.0)
+        assertEquals(4, values.distinct().size)
         assertEquals(ReviewRating.entries.map { FsrsScheduler.DEFAULT_WEIGHTS[it.value - 1] },
             ReviewRating.entries.map(scheduler::initialStability))
+    }
+
+    @Test
+    fun `again on a new card schedules exactly ten minutes later`() {
+        val result = scheduler.review(MemoryState(), ReviewRating.AGAIN, globalDifficulty = 10.0)
+
+        assertEquals(10.0 / (24.0 * 60.0), result.intervalDays, 0.0)
+        assertEquals(CardReviewState.RELEARNING, result.memory.state)
+        assertEquals(1, result.memory.reps)
+        assertEquals(1, result.memory.lapses)
     }
 
     @Test

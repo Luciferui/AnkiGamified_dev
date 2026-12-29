@@ -45,8 +45,8 @@ object LeaderboardRanking {
     fun sorted(entries: List<LeaderboardEntry>, metric: LeaderboardMetric): List<LeaderboardEntry> = when (metric) {
         LeaderboardMetric.TOTAL_XP -> entries.sortedWith(compareByDescending<LeaderboardEntry> { it.totalDeckXp }.thenByDescending { it.weightedMasteryScore }.thenBy { it.username.lowercase() })
         LeaderboardMetric.WEIGHTED_MASTERY -> entries.sortedWith(compareByDescending<LeaderboardEntry> { it.weightedMasteryScore }.thenBy { it.username.lowercase() })
-        LeaderboardMetric.MATURE_RETENTION -> entries.sortedWith(compareByDescending<LeaderboardEntry> { it.matureRetentionRate ?: -1.0 }.thenBy { it.username.lowercase() })
-        LeaderboardMetric.VELOCITY -> entries.sortedWith(compareBy<LeaderboardEntry> { it.medianResponseMs }.thenBy { it.username.lowercase() })
+        LeaderboardMetric.MATURE_RETENTION -> entries.sortedWith(compareByDescending<LeaderboardEntry> { it.matureRetentionRate ?: it.overallRetentionRate ?: -1.0 }.thenBy { it.username.lowercase() })
+        LeaderboardMetric.VELOCITY -> entries.sortedWith(compareBy<LeaderboardEntry> { if (it.medianResponseMs > 0.0) it.medianResponseMs else Double.POSITIVE_INFINITY }.thenBy { it.username.lowercase() })
         LeaderboardMetric.REGULARITY -> entries.sortedWith(compareByDescending<LeaderboardEntry> { it.currentStreak }.thenByDescending { it.longestStreak }.thenBy { it.username.lowercase() })
         LeaderboardMetric.CONTRIBUTIONS -> entries.sortedWith(compareByDescending<LeaderboardEntry> { it.contributionScore }.thenBy { it.username.lowercase() })
     }
@@ -94,6 +94,7 @@ class LeaderboardViewModel(
         masteredCardsCount = masteredCardsCount,
         totalCardsReviewed = totalCardsReviewed,
         matureRetentionRate = matureRetentionRate,
+        overallRetentionRate = overallRetentionRate,
         medianResponseMs = medianResponseMs,
         currentStreak = currentStreak,
         longestStreak = longestStreak,
