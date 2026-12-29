@@ -128,6 +128,7 @@ class ReviewViewModel(private val repository: AppRepository) : ViewModel() {
     val uiState: StateFlow<ReviewUiState> = mutableState.asStateFlow()
     private val undoStack = ArrayDeque<ReviewUndoEntry>()
     private var shownAt = System.currentTimeMillis()
+    private var answerTimeMs: Long? = null
 
     fun onEvent(event: ReviewUiEvent) {
         when (event) {
@@ -135,7 +136,10 @@ class ReviewViewModel(private val repository: AppRepository) : ViewModel() {
             is ReviewUiEvent.LoadCard -> loadSingleCard(event.deckId, event.cardId)
             ReviewUiEvent.ReviewEarly -> uiState.value.deckId?.let { load(it, early = true) }
             ReviewUiEvent.Flip -> mutableState.update { state ->
-                if (!state.loading && !state.showingAnswer) state.copy(showingAnswer = true) else state
+                if (!state.loading && !state.showingAnswer) {
+                    answerTimeMs = (System.currentTimeMillis() - shownAt).coerceAtLeast(0)
+                    state.copy(showingAnswer = true)
+                } else state
             }
             is ReviewUiEvent.Rate -> rate(event.rating)
             ReviewUiEvent.Undo -> undo()
@@ -209,6 +213,7 @@ class ReviewViewModel(private val repository: AppRepository) : ViewModel() {
                     intervalLabels = cards.cards.firstOrNull()?.let { intervals(it, early) } ?: emptyMap(),
                 )
                 shownAt = System.currentTimeMillis()
+                answerTimeMs = null
                 viewModelScope.launch { cards.cards.flatMap { it.media }.distinct().forEach { file -> runCatching { repository.cacheMedia(file) } } }
             }.onFailure { failure -> mutableState.value = ReviewUiState(deckId = deckId, error = failure.message ?: "Chargement impossible") }
         }
@@ -241,6 +246,7 @@ class ReviewViewModel(private val repository: AppRepository) : ViewModel() {
                     intervalLabels = intervals(card, earlyReviewMode = false),
                 )
                 shownAt = System.currentTimeMillis()
+                answerTimeMs = null
                 viewModelScope.launch { card.media.distinct().forEach { file -> runCatching { repository.cacheMedia(file) } } }
             }.onFailure { failure ->
                 mutableState.value = ReviewUiState(deckId = deckId, singleCardMode = true, error = failure.message ?: "Chargement impossible")
@@ -297,12 +303,21 @@ class ReviewViewModel(private val repository: AppRepository) : ViewModel() {
         if (!uiState.value.loading) return
         viewModelScope.launch {
             val now = System.currentTimeMillis()
+            val responseTimeMs = (answerTimeMs ?: (now - shownAt)).coerceAtLeast(0)
             val elapsedDays = elapsedDays(card, state.earlyReviewMode, now)
             runCatching {
                 val scheduled = scheduler.review(card.memory, rating, card.globalDifficulty, elapsedDays)
-                val earned = gamification.calculateXp(card.globalDifficulty, rating, now - shownAt, state.combo)
+                val earned = gamification.calculateXp(card.globalDifficulty, rating, responseTimeMs, state.combo)
                 val userId = repository.session()?.userId ?: error("Session absente")
-                val commit = repository.recordReview(userId, card.id, rating.value, (now - shownAt).coerceAtLeast(0).toInt(), state.combo, earned.earnedXp, scheduled)
+                val commit = repository.recordReview(
+                    userId,
+                    card.id,
+                    rating.value,
+                    responseTimeMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                    state.combo,
+                    earned.earnedXp,
+                    scheduled,
+                )
                 RateOutcome(earned, commit)
             }.onSuccess { (earned, commit) ->
                 mutableState.update { current ->
@@ -331,6 +346,7 @@ class ReviewViewModel(private val repository: AppRepository) : ViewModel() {
                     )
                 }
                 shownAt = System.currentTimeMillis()
+                answerTimeMs = null
             }.onFailure { failure -> mutableState.update { it.copy(loading = false, error = failure.message ?: "Révision non enregistrée") } }
         }
     }
@@ -368,6 +384,7 @@ class ReviewViewModel(private val repository: AppRepository) : ViewModel() {
                     )
                 }
                 shownAt = System.currentTimeMillis()
+                answerTimeMs = null
             }.onFailure { failure ->
                 mutableState.update { it.copy(loading = false, error = failure.message ?: "Annulation impossible") }
             }
